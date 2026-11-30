@@ -81,7 +81,7 @@ public class AikaChatManagerTests
     }
 
     [Test]
-    public async Task RequestPayloadMapsHistoryRolesAndDisablesThinking()
+    public async Task RequestPayloadBuildsResponsesApiHistoryAndDisablesReasoning()
     {
         var config = new AiChatConfig();
         var history = new List<AikaChatManager.ChatLine>
@@ -95,19 +95,26 @@ public class AikaChatManagerTests
         using var document = JsonDocument.Parse(payload);
         var root = document.RootElement;
 
-        await Assert.That(root.GetProperty("model").GetString()).IsEqualTo("qwen");
-        await Assert.That(root.GetProperty("max_tokens").GetInt32()).IsEqualTo(config.MaxTokens);
-        await Assert.That(root.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean()).IsFalse();
+        await Assert.That(root.GetProperty("model").GetString()).IsEqualTo("gemma-4-26b-a4b-q8");
+        await Assert.That(root.GetProperty("instructions").GetString()!.Contains("Nuia")).IsTrue();
+        await Assert.That(root.GetProperty("max_output_tokens").GetInt32()).IsEqualTo(config.MaxTokens);
+        await Assert.That(root.GetProperty("reasoning").GetProperty("effort").GetString()).IsEqualTo("none");
+        await Assert.That(root.GetProperty("store").GetBoolean()).IsFalse();
+        await Assert.That(root.TryGetProperty("messages", out _)).IsFalse();
+        await Assert.That(root.TryGetProperty("max_tokens", out _)).IsFalse();
+        await Assert.That(root.TryGetProperty("chat_template_kwargs", out _)).IsFalse();
 
-        var messages = root.GetProperty("messages");
-        await Assert.That(messages.GetArrayLength()).IsEqualTo(4);
-        await Assert.That(messages[0].GetProperty("role").GetString()).IsEqualTo("system");
-        await Assert.That(messages[0].GetProperty("content").GetString()!.Contains("Nuia")).IsTrue();
-        await Assert.That(messages[1].GetProperty("role").GetString()).IsEqualTo("user");
-        await Assert.That(messages[1].GetProperty("content").GetString()).IsEqualTo("Lystic: yo whats good?");
-        await Assert.That(messages[2].GetProperty("role").GetString()).IsEqualTo("assistant");
-        await Assert.That(messages[2].GetProperty("content").GetString()).IsEqualTo("N-nothing! Go away.");
-        await Assert.That(messages[3].GetProperty("role").GetString()).IsEqualTo("user");
+        var input = root.GetProperty("input");
+        await Assert.That(input.GetArrayLength()).IsEqualTo(3);
+        await Assert.That(input[0].GetProperty("type").GetString()).IsEqualTo("message");
+        await Assert.That(input[0].GetProperty("role").GetString()).IsEqualTo("user");
+        await Assert.That(input[0].GetProperty("content").GetString()).IsEqualTo("Lystic: yo whats good?");
+        await Assert.That(input[1].GetProperty("type").GetString()).IsEqualTo("message");
+        await Assert.That(input[1].GetProperty("role").GetString()).IsEqualTo("assistant");
+        await Assert.That(input[1].GetProperty("content").GetString()).IsEqualTo("N-nothing! Go away.");
+        await Assert.That(input[2].GetProperty("type").GetString()).IsEqualTo("message");
+        await Assert.That(input[2].GetProperty("role").GetString()).IsEqualTo("user");
+        await Assert.That(input[2].GetProperty("content").GetString()).IsEqualTo("Mike: how about you aika?");
     }
 
     [Test]
@@ -118,21 +125,49 @@ public class AikaChatManagerTests
     }
 
     [Test]
-    public async Task ExtractContentReadsFirstChoice()
+    public async Task ExtractContentReadsResponsesMessageOutputText()
     {
         const string body = """
-            {"choices":[{"message":{"role":"assistant","content":"Hmph. Fine."}}],"usage":{"total_tokens":10}}
+            {"id":"resp_1","object":"response","output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Hmph. Fine."}]}]}
             """;
         await Assert.That(AikaChatManager.ExtractContent(body)).IsEqualTo("Hmph. Fine.");
     }
 
     [Test]
+    public async Task ExtractContentIgnoresReasoningItemsAndJoinsOutputTextParts()
+    {
+        const string body = """
+            {"output":[{"id":"rs_1","type":"reasoning","content":[{"type":"reasoning_text","text":"secret thoughts"}]},{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"Hmph. "},{"type":"output_text","text":"Fine!"}]}]}
+            """;
+        await Assert.That(AikaChatManager.ExtractContent(body)).IsEqualTo("Hmph. Fine!");
+    }
+
+    [Test]
+    public async Task ExtractContentFallsBackToTopLevelOutputText()
+    {
+        const string body = """{"output_text":"Not like I care!"}""";
+        await Assert.That(AikaChatManager.ExtractContent(body)).IsEqualTo("Not like I care!");
+    }
+
+    [Test]
     [Arguments("{}")]
-    [Arguments("{\"choices\":[]}")]
+    [Arguments("{\"output\":[]}")]
+    [Arguments("{\"output\":[{\"type\":\"reasoning\",\"content\":[{\"type\":\"reasoning_text\",\"text\":\"only thinking\"}]}]}")]
     [Arguments("not json at all")]
-    [Arguments("{\"choices\":[{\"message\":{\"content\":null}}]}")]
-    public async Task ExtractContentIsSafeOnMalformedResponses(string body)
+    [Arguments("{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":null}]}]}")]
+    public async Task ExtractContentIsSafeOnMalformedOrReasoningOnlyResponses(string body)
     {
         await Assert.That(AikaChatManager.ExtractContent(body)).IsEqualTo(string.Empty);
+    }
+
+    [Test]
+    public async Task CreateHttpClientSetsBearerAuthOnlyWhenApiKeyConfigured()
+    {
+        using var anonymous = AikaChatManager.CreateHttpClient(new AiChatConfig());
+        await Assert.That(anonymous.DefaultRequestHeaders.Authorization).IsNull();
+
+        using var authenticated = AikaChatManager.CreateHttpClient(new AiChatConfig { ApiKey = "  local-token  " });
+        await Assert.That(authenticated.DefaultRequestHeaders.Authorization?.Scheme).IsEqualTo("Bearer");
+        await Assert.That(authenticated.DefaultRequestHeaders.Authorization?.Parameter).IsEqualTo("local-token");
     }
 }

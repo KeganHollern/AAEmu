@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -15,7 +16,7 @@ namespace AAEmu.Game.Core.Managers;
 
 /// <summary>
 /// Forwards faction chat that mentions the configured trigger word to an
-/// OpenAI-compatible chat-completions endpoint and posts the reply back into the
+/// OpenAI-compatible Responses API endpoint and posts the reply back into the
 /// same faction channel as a named speaker. One request is in flight per faction;
 /// a mention that arrives while its faction is busy is served once the current
 /// reply lands, using the newest history.
@@ -57,11 +58,19 @@ public class AikaChatManager : Singleton<AikaChatManager>, IAikaChatManager
         }
 
         _trigger = BuildTriggerRegex(config.TriggerWord);
-        _httpClient = new HttpClient
+        _httpClient = CreateHttpClient(config);
+        Logger.Info($"AI faction chat enabled: \"{config.BotName}\" answers to \"{config.TriggerWord}\" via {config.Endpoint} (model {config.Model})");
+    }
+
+    internal static HttpClient CreateHttpClient(AiChatConfig config)
+    {
+        var client = new HttpClient
         {
             Timeout = TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 5, 300))
         };
-        Logger.Info($"AI faction chat enabled: \"{config.BotName}\" answers to \"{config.TriggerWord}\" via {config.Endpoint} (model {config.Model})");
+        if (!string.IsNullOrWhiteSpace(config.ApiKey))
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config.ApiKey.Trim());
+        return client;
     }
 
     public void OnFactionChatMessage(Character sender, string message)
@@ -123,8 +132,13 @@ public class AikaChatManager : Singleton<AikaChatManager>, IAikaChatManager
             var payload = BuildRequestPayload(config, channel.InternalName, history);
             using var content = new StringContent(payload, Encoding.UTF8, "application/json");
             using var response = await _httpClient.PostAsync(config.Endpoint, content);
-            response.EnsureSuccessStatusCode();
             var body = await response.Content.ReadAsStringAsync();
+            if (!response.IsSuccessStatusCode)
+            {
+                var snippet = body.Length > 200 ? body[..200] : body;
+                Logger.Warn($"AI faction chat request failed for {channel.InternalName} with HTTP {(int)response.StatusCode}: {snippet}");
+                return;
+            }
 
             var reply = SanitizeReply(ExtractContent(body), config.BotName, config.MaxReplyLength);
             if (reply.Length == 0)
@@ -225,49 +239,94 @@ public class AikaChatManager : Singleton<AikaChatManager>, IAikaChatManager
         return reply[overlap..].TrimStart(' ', '.', ',', '!', '?', ';', ':', '-', '\u2026');
     }
 
-    /// <summary>Builds the chat-completions request body from the remembered channel history.</summary>
+    /// <summary>Builds the OpenAI Responses API request body from the remembered channel history.</summary>
     internal static string BuildRequestPayload(AiChatConfig config, string channelName, IReadOnlyList<ChatLine> history)
     {
-        var messages = new JsonArray
-        {
-            new JsonObject { ["role"] = "system", ["content"] = BuildSystemPrompt(config, channelName) }
-        };
+        var input = new JsonArray();
         foreach (var line in history)
         {
-            messages.Add(line.IsBot
-                ? new JsonObject { ["role"] = "assistant", ["content"] = line.Text }
-                : new JsonObject { ["role"] = "user", ["content"] = $"{line.Speaker}: {line.Text}" });
+            input.Add(line.IsBot
+                ? new JsonObject { ["type"] = "message", ["role"] = "assistant", ["content"] = line.Text }
+                : new JsonObject { ["type"] = "message", ["role"] = "user", ["content"] = $"{line.Speaker}: {line.Text}" });
         }
 
         var root = new JsonObject
         {
             ["model"] = config.Model,
+            ["instructions"] = BuildSystemPrompt(config, channelName),
+            ["input"] = input,
             ["temperature"] = config.Temperature,
             ["top_p"] = config.TopP,
-            ["top_k"] = 20,
-            ["min_p"] = 0.0,
-            ["max_tokens"] = config.MaxTokens,
+            ["max_output_tokens"] = config.MaxTokens,
             // This companion is for quick banter: reasoning stays off (see issue #49).
-            ["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false },
-            ["messages"] = messages
+            ["reasoning"] = new JsonObject { ["effort"] = "none" },
+            ["store"] = false
         };
         return root.ToJsonString();
     }
 
-    /// <summary>Pulls choices[0].message.content out of a chat-completions response.</summary>
+    /// <summary>Pulls assistant output text out of an OpenAI Responses API payload.</summary>
     internal static string ExtractContent(string responseBody)
     {
         try
         {
             using var document = JsonDocument.Parse(responseBody);
-            if (document.RootElement.TryGetProperty("choices", out var choices)
-                && choices.ValueKind == JsonValueKind.Array
-                && choices.GetArrayLength() > 0
-                && choices[0].TryGetProperty("message", out var message)
-                && message.TryGetProperty("content", out var messageContent)
-                && messageContent.ValueKind == JsonValueKind.String)
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return string.Empty;
+
+            if (root.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Array)
             {
-                return messageContent.GetString() ?? string.Empty;
+                var combined = new StringBuilder();
+                foreach (var item in output.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                        continue;
+                    if (!item.TryGetProperty("type", out var itemType)
+                        || itemType.ValueKind != JsonValueKind.String
+                        || !string.Equals(itemType.GetString(), "message", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (!item.TryGetProperty("content", out var parts) || parts.ValueKind != JsonValueKind.Array)
+                        continue;
+
+                    var messageText = new StringBuilder();
+                    foreach (var part in parts.EnumerateArray())
+                    {
+                        if (part.ValueKind != JsonValueKind.Object)
+                            continue;
+                        if (!part.TryGetProperty("type", out var partType)
+                            || partType.ValueKind != JsonValueKind.String)
+                        {
+                            continue;
+                        }
+                        var kind = partType.GetString();
+                        if (!string.Equals(kind, "output_text", StringComparison.Ordinal)
+                            && !string.Equals(kind, "text", StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+                        if (part.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
+                            messageText.Append(text.GetString());
+                    }
+
+                    if (messageText.Length > 0)
+                    {
+                        if (combined.Length > 0)
+                            combined.Append(' ');
+                        combined.Append(messageText);
+                    }
+                }
+
+                if (combined.Length > 0)
+                    return combined.ToString();
+            }
+
+            if (root.TryGetProperty("output_text", out var outputText)
+                && outputText.ValueKind == JsonValueKind.String)
+            {
+                return outputText.GetString() ?? string.Empty;
             }
         }
         catch (JsonException)

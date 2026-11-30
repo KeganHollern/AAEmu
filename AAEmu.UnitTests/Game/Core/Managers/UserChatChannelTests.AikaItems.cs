@@ -83,11 +83,12 @@ public sealed partial class UserChatChannelTests
             }
 
             using var request = JsonDocument.Parse(sink.Requests.Single());
-            var messages = request.RootElement.GetProperty("messages");
-            await Assert.That(messages.GetArrayLength()).IsEqualTo(lines.Length + 1);
+            var input = request.RootElement.GetProperty("input");
+            await Assert.That(input.GetArrayLength()).IsEqualTo(lines.Length);
             for (var index = 0; index < lines.Length; index++)
             {
-                var message = messages[index + 1];
+                var message = input[index];
+                await Assert.That(message.GetProperty("type").GetString()).IsEqualTo("message");
                 await Assert.That(message.GetProperty("role").GetString()).IsEqualTo("user");
                 await Assert.That(message.GetProperty("content").GetString()).IsEqualTo($"{owner.Name}: {lines[index].Context}");
             }
@@ -96,7 +97,7 @@ public sealed partial class UserChatChannelTests
             new CSSendChatMessagePacket { Connection = owner.Connection }.Read(SendBody((ulong)ChatType.Ally, followup));
             await Assert.That(sink.Requests.Count).IsEqualTo(2);
             using var secondRequest = JsonDocument.Parse(sink.Requests[1]);
-            var last = secondRequest.RootElement.GetProperty("messages").EnumerateArray().Last();
+            var last = secondRequest.RootElement.GetProperty("input").EnumerateArray().Last();
             await Assert.That(last.GetProperty("content").GetString()).IsEqualTo($"{owner.Name}: {lunadropFacts} Aika,{question}");
         }
         finally
@@ -142,7 +143,7 @@ public sealed partial class UserChatChannelTests
             Requests.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("""{"choices":[{"message":{"content":"OK"}}]}""")
+                Content = new StringContent("""{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}""")
             };
         }
     }
