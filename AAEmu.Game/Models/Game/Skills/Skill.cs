@@ -1201,6 +1201,8 @@ public partial class Skill
 
         // Determine weapon-based animation for auto-attacks (skill 2/3/4).
         // 0 means "no override" — packet keeps its default (skill template's FireAnim).
+        if (Id is 2 or 3 or 4)
+            unit.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.AutoAttack);
         var weaponAnimId = GetWeaponAttackAnimId(caster);
         var firedPacket = new SCSkillFiredPacket(Id, TlId, casterCaster, targetCaster, this, skillObject)
         {

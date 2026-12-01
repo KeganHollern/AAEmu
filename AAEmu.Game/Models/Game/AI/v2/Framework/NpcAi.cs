@@ -196,30 +196,27 @@ $"Trying to set Npc {Owner.TemplateId}:{Owner.ObjId} current behavior, but it is
             _currentBehavior?.Tick(delta);
 
             // If aggro table is populated, check if current aggro targets need to be cleared
-            if (Owner?.AggroTable.Count <= 0)
+            if (Owner == null || !Owner.HasEngagedAggro)
             {
-                if (Owner.IsDead || GetCurrentBehavior() is DeadBehavior)
+                if (Owner == null || Owner.IsDead || GetCurrentBehavior() is DeadBehavior)
                     return;
 
                 OnNoAggroTarget();
                 return;
             }
 
-            if (Owner != null)
-            {
-                var toRemove = new List<Unit>();
-                foreach (var (_, aggro) in Owner.AggroTable)
-                    if (aggro.Owner.Buffs.CheckBuffTag((uint)TagsEnum.NoFight) ||
-                        aggro.Owner.Buffs.CheckBuffTag((uint)TagsEnum.Returning) ||
-                        !Owner.CanAttack(aggro.Owner))
-                        toRemove.Add(aggro.Owner);
+            var toRemove = new List<Unit>();
+            foreach (var (_, aggro) in Owner.AggroTable)
+                if (aggro.Owner.Buffs.CheckBuffTag((uint)TagsEnum.NoFight) ||
+                    aggro.Owner.Buffs.CheckBuffTag((uint)TagsEnum.Returning) ||
+                    !Owner.CanAttack(aggro.Owner))
+                    toRemove.Add(aggro.Owner);
 
-                if (toRemove.Count <= 0)
-                    return;
+            if (toRemove.Count <= 0)
+                return;
 
-                foreach (var unitToRemove in toRemove)
-                    Owner.ClearAggroOfUnit(unitToRemove);
-            }
+            foreach (var unitToRemove in toRemove)
+                Owner.ClearAggroOfUnit(unitToRemove);
         }
     }
 

@@ -498,8 +498,12 @@ public sealed class CombatDamageFormulaTests
         var spellSleep = AddImmunity(target, new BuffTemplate { Id = 1123, RemoveOnDamagedSpellDot = true });
         var damageBreak = AddImmunity(source, new BuffTemplate { Id = 20001, RemoveOnDamageEtcDot = true });
         var spellDamageBreak = AddImmunity(source, new BuffTemplate { Id = 20002, RemoveOnDamageSpellDot = true });
-        var attackBreak = AddImmunity(source, new BuffTemplate { Id = 20003, RemoveOnAttackEtc = true });
-        var attackedBreak = AddImmunity(target, new BuffTemplate { Id = 20004, RemoveOnAttackedEtc = true });
+        var attackEtcBreak = AddImmunity(source, new BuffTemplate { Id = 20003, RemoveOnAttackEtc = true });
+        var attackedEtcBreak = AddImmunity(target, new BuffTemplate { Id = 20004, RemoveOnAttackedEtc = true });
+        var attackDotBreak = AddImmunity(source, new BuffTemplate { Id = 20006, RemoveOnAttackEtcDot = true });
+        var attackedDotBreak = AddImmunity(target, new BuffTemplate { Id = 20007, RemoveOnAttackedEtcDot = true });
+        var attackSpellDotBreak = AddImmunity(source, new BuffTemplate { Id = 20008, RemoveOnAttackSpellDot = true });
+        var attackedSpellDotBreak = AddImmunity(target, new BuffTemplate { Id = 20009, RemoveOnAttackedSpellDot = true });
         var dot = new BuffTemplate { Id = 20005 };
         dot.TickEffects.Add(new TickEffect { EffectId = 1 });
         var damageEvents = 0;
@@ -509,13 +513,19 @@ public sealed class CombatDamageFormulaTests
 
         await Assert.That(target.DamageReceived).IsEqualTo(immune ? 0 : damage);
         await Assert.That(damageEvents).IsEqualTo(immune ? 0 : 1);
-        await Assert.That(sleep.State).IsEqualTo(immune ? EffectState.Acting : EffectState.Finished);
-        await Assert.That(damageBreak.State).IsEqualTo(immune ? EffectState.Acting : EffectState.Finished);
-        var spellBreaks = !immune && type == DamageType.Magic;
-        await Assert.That(spellSleep.State).IsEqualTo(spellBreaks ? EffectState.Finished : EffectState.Acting);
-        await Assert.That(spellDamageBreak.State).IsEqualTo(spellBreaks ? EffectState.Finished : EffectState.Acting);
-        await Assert.That(attackBreak.State).IsEqualTo(EffectState.Finished);
-        await Assert.That(attackedBreak.State).IsEqualTo(EffectState.Finished);
+        var etcDotBreaks = !immune && type != DamageType.Magic;
+        var spellDotBreaks = !immune && type == DamageType.Magic;
+        await Assert.That(sleep.State).IsEqualTo(etcDotBreaks ? EffectState.Finished : EffectState.Acting);
+        await Assert.That(damageBreak.State).IsEqualTo(etcDotBreaks ? EffectState.Finished : EffectState.Acting);
+        await Assert.That(spellSleep.State).IsEqualTo(spellDotBreaks ? EffectState.Finished : EffectState.Acting);
+        await Assert.That(spellDamageBreak.State).IsEqualTo(spellDotBreaks ? EffectState.Finished : EffectState.Acting);
+        // DoTs trigger DoT attack/attacked removals without breaking direct-only AttackEtc/AttackedEtc buffs (e.g. Stealth).
+        await Assert.That(attackEtcBreak.State).IsEqualTo(EffectState.Acting);
+        await Assert.That(attackedEtcBreak.State).IsEqualTo(EffectState.Acting);
+        await Assert.That(attackDotBreak.State).IsEqualTo(type != DamageType.Magic ? EffectState.Finished : EffectState.Acting);
+        await Assert.That(attackedDotBreak.State).IsEqualTo(type != DamageType.Magic ? EffectState.Finished : EffectState.Acting);
+        await Assert.That(attackSpellDotBreak.State).IsEqualTo(type == DamageType.Magic ? EffectState.Finished : EffectState.Acting);
+        await Assert.That(attackedSpellDotBreak.State).IsEqualTo(type == DamageType.Magic ? EffectState.Finished : EffectState.Acting);
     }
 
     [Test]

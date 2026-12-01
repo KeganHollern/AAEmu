@@ -47,7 +47,7 @@ public class DamageEffect : EffectTemplate
     public uint TargetChargedBuffId { get; set; }
     public float TargetChargedMul { get; set; }
     public float DpsIncMultiplier { get; set; }
-    public bool EngageCombat { get; set; }
+    public bool EngageCombat { get; set; } = true;
     public bool Synergy { get; set; }
     public uint ActabilityGroupId { get; set; }
     public int ActabilityStep { get; set; }
@@ -111,8 +111,8 @@ public class DamageEffect : EffectTemplate
             }
         }
 
-        trg.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.AttackedEtc);
-        caster.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.AttackEtc);
+        var provenance = ClassifyProvenance(castObj, source);
+        TriggerAttackRemovals(caster, trg, provenance);
 
         if (target.Buffs.CheckDamageImmune(DamageType))
         {
@@ -443,21 +443,19 @@ public class DamageEffect : EffectTemplate
         }
 
         // set for all combatants, for RegenTick
-        if (trg.Hp > 0)
-            trg.RecordCombatActivity(duelEffect.IsDuelEffect);
-        else
+        if (trg.Hp <= 0)
             trg.IsInBattle = false;
+        else if (EngageCombat)
+            trg.RecordCombatActivity(duelEffect.IsDuelEffect);
 
-        if (trgCharacter != null)
+        if (trgCharacter != null && EngageCombat)
         {
-            //trgCharacter.IsInBattle |= trg.Hp > 0;
-            //trgCharacter.LastCombatActivity = DateTime.UtcNow;
             trgCharacter.SetHostileActivity(caster);
             if (value > 0 && caster is Character aggressor && !duelEffect.IsDuelEffect)
                 NpcAggroLink.RequestGuardHelp(trgCharacter, aggressor);
         }
 
-        if (attacker != null && (trg.Hp > 0 || attacker.IsInBattle))
+        if (EngageCombat && attacker != null && (trg.Hp > 0 || attacker.IsInBattle))
             attacker.RecordCombatActivity(duelEffect.IsDuelEffect);
 
         if (value > 0 && attacker != null)
@@ -481,8 +479,9 @@ public class DamageEffect : EffectTemplate
 
         if (trg is Npc npc)
         {
-            trg.SendPacketToPlayers([trg, caster], new SCAiAggroPacket(trg.ObjId, 1, caster.ObjId, ((Unit)caster).SummarizeDamage, 0, 0));
-            npc.OnDamageReceived((Unit)caster, value, damageToHealth, vehicleOperator);
+            if (EngageCombat)
+                trg.SendPacketToPlayers([trg, caster], new SCAiAggroPacket(trg.ObjId, 1, caster.ObjId, ((Unit)caster).SummarizeDamage, 0, 0));
+            npc.OnDamageReceived((Unit)caster, value, damageToHealth, vehicleOperator, EngageCombat);
         }
 
         //Invoke even if damage is 0
@@ -499,7 +498,8 @@ public class DamageEffect : EffectTemplate
                 Attacker = (Unit)caster,
                 Amount = value
             });
-            caster.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.DamageEtc);
+            if (!periodicDamage)
+                TriggerCasterDamageRemovals(caster, provenance);
             trg.Events.OnDamaged(this, new OnDamagedArgs
             {
                 Attacker = (Unit)caster,
@@ -538,7 +538,8 @@ public class DamageEffect : EffectTemplate
                     break;
             }
 
-            trg.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.DamagedEtc);
+            if (!periodicDamage)
+                TriggerTargetDamageRemovals(trg, provenance);
         }
 
         // Handle weapon durability
@@ -565,14 +566,73 @@ public class DamageEffect : EffectTemplate
         }
     }
 
+    private enum DamageProvenance
+    {
+        Direct,
+        BuffTrigger,
+        SpellDot,
+        EtcDot
+    }
+
+    private DamageProvenance ClassifyProvenance(CastAction castObj, EffectSource source)
+    {
+        // Generic buff triggers keep the original skill in EffectSource while carrying CastBuff;
+        // damaged buff triggers set IsTrigger = true. Periodic ticks set source.Buff.
+        if (source?.IsTrigger == true || (castObj is CastBuff && source?.Buff == null))
+            return DamageProvenance.BuffTrigger;
+        if (source?.Buff != null)
+            return DamageType == DamageType.Magic ? DamageProvenance.SpellDot : DamageProvenance.EtcDot;
+        return DamageProvenance.Direct;
+    }
+
+    private static void TriggerAttackRemovals(BaseUnit caster, Unit target, DamageProvenance provenance)
+    {
+        var (attack, attacked) = provenance switch
+        {
+            DamageProvenance.BuffTrigger => (Buffs.BuffRemoveOn.AttackBuffTrigger, Buffs.BuffRemoveOn.AttackedBuffTrigger),
+            DamageProvenance.SpellDot => (Buffs.BuffRemoveOn.AttackSpellDot, Buffs.BuffRemoveOn.AttackedSpellDot),
+            DamageProvenance.EtcDot => (Buffs.BuffRemoveOn.AttackEtcDot, Buffs.BuffRemoveOn.AttackedEtcDot),
+            _ => (Buffs.BuffRemoveOn.AttackEtc, Buffs.BuffRemoveOn.AttackedEtc)
+        };
+        target.Buffs.TriggerRemoveOn(attacked);
+        caster.Buffs.TriggerRemoveOn(attack);
+    }
+
+    private static void TriggerCasterDamageRemovals(BaseUnit caster, DamageProvenance provenance)
+    {
+        var reason = provenance switch
+        {
+            DamageProvenance.BuffTrigger => Buffs.BuffRemoveOn.DamageBuffTrigger,
+            DamageProvenance.SpellDot => Buffs.BuffRemoveOn.DamageSpellDot,
+            DamageProvenance.EtcDot => Buffs.BuffRemoveOn.DamageEtcDot,
+            _ => Buffs.BuffRemoveOn.DamageEtc
+        };
+        caster.Buffs.TriggerRemoveOn(reason);
+    }
+
+    private static void TriggerTargetDamageRemovals(Unit target, DamageProvenance provenance)
+    {
+        var reason = provenance switch
+        {
+            DamageProvenance.BuffTrigger => Buffs.BuffRemoveOn.DamagedBuffTrigger,
+            DamageProvenance.SpellDot => Buffs.BuffRemoveOn.DamagedSpellDot,
+            DamageProvenance.EtcDot => Buffs.BuffRemoveOn.DamagedEtcDot,
+            _ => Buffs.BuffRemoveOn.DamagedEtc
+        };
+        target.Buffs.TriggerRemoveOn(reason);
+    }
+
     private void RemovePeriodicDamageBuffs(BaseUnit caster, Unit target)
     {
-        caster.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.DamageEtcDot);
-        target.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.DamagedEtcDot);
         if (DamageType == DamageType.Magic)
         {
             caster.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.DamageSpellDot);
             target.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.DamagedSpellDot);
+        }
+        else
+        {
+            caster.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.DamageEtcDot);
+            target.Buffs.TriggerRemoveOn(Buffs.BuffRemoveOn.DamagedEtcDot);
         }
     }
 }

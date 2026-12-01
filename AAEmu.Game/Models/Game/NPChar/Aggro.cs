@@ -7,6 +7,12 @@ public class Aggro(Unit owner)
 
     public Unit Owner { get; } = owner;
 
+    /// <summary>
+    /// True when threat was added by a non-engaging damage effect (<c>engage_combat = false</c>)
+    /// and has not yet been promoted by an engaging hit.
+    /// </summary>
+    internal bool CombatNoticePending { get; set; }
+
     //Considering using interlocked methods instead of a lock, need to research how they work..
     private int _damageAggro;
     public int DamageAggro

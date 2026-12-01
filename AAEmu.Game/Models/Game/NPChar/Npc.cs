@@ -1060,33 +1060,11 @@ public partial class Npc : Unit
         return ReduceCurrentHp(attacker, amount, KillReason.Damage, creditedPlayer);
     }
 
-    public void OnDamageReceived(Unit attacker, int amount, int? taggingDamage = null, Character creditedPlayer = null)
+    public void OnDamageReceived(Unit attacker, int amount, int? taggingDamage = null, Character creditedPlayer = null, bool engageCombat = true)
     {
-        // 25 means "dummy" AI -> should not respond!
-        // if (Template.AiFileId != 25 && (Patrol == null || Patrol.PauseAuto(this)))
-        // {
-        //     CurrentTarget = attacker;
-        //     BroadcastPacket(new SCCombatEngagedPacket(attacker.ObjId), true); // caster
-        //     BroadcastPacket(new SCCombatEngagedPacket(ObjId), true);    // target
-        //     BroadcastPacket(new SCCombatFirstHitPacket(ObjId, attacker.ObjId, 0), true);
-        //     BroadcastPacket(new SCAggroTargetChangedPacket(ObjId, attacker.ObjId), true);
-        //     BroadcastPacket(new SCTargetChangedPacket(ObjId, attacker.ObjId), true);
-        //
-        //     // TaskManager.Instance.Schedule(new UnitMove(new Track(), this), TimeSpan.FromMilliseconds(100));
-        // }
-        AddDamageAggro(attacker, amount, taggingDamage ?? amount, creditedPlayer);
-        Ai?.OnAggroTargetChanged();
-
-        /*
-        var topAbuser = AggroTable.GetTopTotalAggroAbuserObjId();
-        if ((CurrentTarget?.ObjId ?? 0) != topAbuser)
-        {
-            CurrentAggroTarget = topAbuser; 
-            var unit = WorldManager.Instance.GetUnit(topAbuser);
-            SetTarget(unit);
+        AddDamageAggro(attacker, amount, taggingDamage ?? amount, creditedPlayer, engageCombat);
+        if (engageCombat)
             Ai?.OnAggroTargetChanged();
-        }
-        */
     }
 
     /// <summary>

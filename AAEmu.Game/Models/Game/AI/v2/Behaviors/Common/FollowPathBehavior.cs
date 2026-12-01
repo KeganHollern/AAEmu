@@ -54,7 +54,7 @@ public class FollowPathBehavior : BaseCombatBehavior
         //PickSkillAndUseIt(SkillUseConditionKind.InIdle, Ai.Owner, targetDist);
 
         // If still aggro, go back to combat
-        if (Ai.Owner.IsInBattle && !Ai.Owner.AggroTable.IsEmpty)
+        if (Ai.Owner.IsInBattle && Ai.Owner.HasEngagedAggro)
         {
             Ai.GoToCombat();
             return;

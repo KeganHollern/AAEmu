@@ -393,8 +393,54 @@ public partial class Unit : BaseUnit, IUnit
 
     public UnitProcs Procs { get; protected set; }
     private readonly HashSet<uint> _equipmentSetBuffs = [];
+    private readonly object _sourceDeathBuffsLock = new();
+    private readonly HashSet<Buff> _sourceDeathBuffs = [];
 
     public ConcurrentDictionary<uint, Aggro> AggroTable { get; } = [];
+    internal bool HasEngagedAggro => AggroTable.Values.Any(entry => !entry.CombatNoticePending);
+
+    internal bool RegisterSourceDeathBuff(Buff buff)
+    {
+        if (buff == null)
+            return false;
+        lock (_sourceDeathBuffsLock)
+        {
+            if (IsDead || _deathHandled != 0)
+                return false;
+            _sourceDeathBuffs.Add(buff);
+            return true;
+        }
+    }
+
+    internal void UnregisterSourceDeathBuff(Buff buff)
+    {
+        if (buff == null)
+            return;
+        lock (_sourceDeathBuffsLock)
+            _sourceDeathBuffs.Remove(buff);
+    }
+
+    internal void RemoveSourceDeathBuffs()
+    {
+        Buff[] tracked;
+        lock (_sourceDeathBuffsLock)
+        {
+            if (_sourceDeathBuffs.Count == 0)
+                return;
+            tracked = [.. _sourceDeathBuffs];
+            _sourceDeathBuffs.Clear();
+        }
+
+        var owners = new HashSet<BaseUnit>();
+        foreach (var buff in tracked)
+        {
+            if (buff?.Owner != null)
+                owners.Add(buff.Owner);
+        }
+
+        foreach (var owner in owners)
+            owner.Buffs?.TriggerRemoveOn(Skills.Buffs.BuffRemoveOn.SourceDead, ObjId);
+    }
 
     public Unit()
     {
@@ -622,6 +668,7 @@ public partial class Unit : BaseUnit, IUnit
         killerUnit?.Events.OnKill(this, new OnKillArgs { Killer = killerUnit, Victim = this, Target = this });
 
         Buffs.RemoveEffectsOnDeath();
+        RemoveSourceDeathBuffs();
 
         var lostExp = 0;
         byte durabilityLoss = 0;
@@ -1792,10 +1839,10 @@ public partial class Unit : BaseUnit, IUnit
         return AddUnitAggroCore(kind, unit, amount, false);
     }
 
-    protected void AddDamageAggro(Unit unit, int amount, int? taggingDamage, Character creditedPlayer)
+    protected void AddDamageAggro(Unit unit, int amount, int? taggingDamage, Character creditedPlayer, bool engageCombat = true)
     {
         AddUnitAggroCore(AggroKind.Damage, unit, amount, false,
-            taggingDamage: taggingDamage, creditedPlayer: creditedPlayer);
+            taggingDamage: taggingDamage, creditedPlayer: creditedPlayer, engageCombat: engageCombat);
     }
 
     public bool TryAddAssistanceAggro(Unit unit)
@@ -1804,7 +1851,7 @@ public partial class Unit : BaseUnit, IUnit
     }
 
     private bool AddUnitAggroCore(AggroKind kind, Unit unit, int amount, bool initialOnly, bool requireCurrentAggro = false,
-        int? taggingDamage = null, Character creditedPlayer = null)
+        int? taggingDamage = null, Character creditedPlayer = null, bool engageCombat = true)
     {
         if (unit == null)
             return false;
@@ -1819,6 +1866,7 @@ public partial class Unit : BaseUnit, IUnit
         var npc = this as Npc;
         Aggro aggro;
         bool added;
+        bool announceCombat;
         int damageDelta;
         int healDelta;
         lock (AggroTable)
@@ -1826,9 +1874,9 @@ public partial class Unit : BaseUnit, IUnit
             if (npc != null && (npc.Despawned || npc.CombatRetired || npc.IsDead || npc.Hp <= 0 ||
                 npc.Ai?.GetCurrentBehavior() is ReturnStateBehavior or DeadBehavior))
                 return false;
-            if (requireCurrentAggro && AggroTable.IsEmpty)
+            if (requireCurrentAggro && !HasEngagedAggro)
                 return false;
-            if (initialOnly && (npc == null || IsInBattle || !AggroTable.IsEmpty ||
+            if (initialOnly && (npc == null || IsInBattle || HasEngagedAggro ||
                 !ReferenceEquals(npc.Ai?.Owner, npc) || unit.Hp <= 0 || unit.IsDead ||
                 unit is Npc { Despawned: true } or Npc { CombatRetired: true } ||
                 !ReferenceEquals(ParentWorld, unit.ParentWorld) ||
@@ -1846,10 +1894,17 @@ public partial class Unit : BaseUnit, IUnit
             added = !TryGetCurrentAggro(unit, out aggro);
             if (added)
             {
-                aggro = new Aggro(unit);
+                aggro = new Aggro(unit) { CombatNoticePending = !engageCombat };
                 AggroTable[unit.ObjId] = aggro;
                 UnitEvents.UpdateSubscription(ref unit.Events.OnHealed, OnAbuserHealed, true);
                 UnitEvents.UpdateSubscription(ref unit.Events.OnDeath, OnAbuserDied, true);
+                announceCombat = engageCombat;
+            }
+            else
+            {
+                announceCombat = engageCombat && aggro.CombatNoticePending;
+                if (announceCombat)
+                    aggro.CombatNoticePending = false;
             }
             var previousDamage = aggro.DamageAggro;
             var previousHeal = aggro.HealAggro;
@@ -1859,8 +1914,9 @@ public partial class Unit : BaseUnit, IUnit
         }
 
         // No group operation or quest/AI callback runs under the local mutation lock.
-        npc?.GroupInstance?.AddSharedThreat(npc, unit, aggro, damageDelta, healDelta);
-        CompleteAggroUpdate(unit, aggro, added, true);
+        if (engageCombat)
+            npc?.GroupInstance?.AddSharedThreat(npc, unit, aggro, damageDelta, healDelta);
+        CompleteAggroUpdate(unit, aggro, added, announceCombat, true);
         // Preserve the legacy return value for normal callers. Assistance needs a
         // distinct success result for its atomic initial-entry operation.
         return initialOnly || !added;
@@ -1893,7 +1949,7 @@ public partial class Unit : BaseUnit, IUnit
             // The source already applied modifiers and the healing threat factor.
             aggro.SetAmounts(damage, heal);
         }
-        return () => CompleteAggroUpdate(unit, aggro, added, sourceEffect);
+        return () => CompleteAggroUpdate(unit, aggro, added, announceCombat: added, sourceEffect);
     }
 
     // Caller holds the local aggro lock. Object IDs can be reused after removal.
@@ -1915,7 +1971,7 @@ public partial class Unit : BaseUnit, IUnit
         return false;
     }
 
-    private void CompleteAggroUpdate(Unit unit, Aggro aggro, bool added, bool sourceEffect)
+    private void CompleteAggroUpdate(Unit unit, Aggro aggro, bool added, bool announceCombat, bool sourceEffect)
     {
         var npc = this as Npc;
         if (npc != null && (npc.Despawned || npc.CombatRetired || npc.IsDead || npc.Hp <= 0))
@@ -1928,7 +1984,10 @@ public partial class Unit : BaseUnit, IUnit
         {
             if (sourceEffect && npc?.Template.EngageCombatGiveQuestId > 0 && player != null)
                 player.Quests.OnNpcCombatEngagement(npc);
+        }
 
+        if (announceCombat)
+        {
             // A quest callback can remove its giver. Do not restore combat after that cleanup.
             if (npc is { Despawned: true } or { CombatRetired: true } || !AggroTable.TryGetValue(unit.ObjId, out current) ||
                 !ReferenceEquals(current, aggro))

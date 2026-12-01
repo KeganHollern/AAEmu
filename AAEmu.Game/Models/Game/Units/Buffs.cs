@@ -482,8 +482,20 @@ public partial class Buffs : IBuffs
                 }
                 else
                 {
+                    if (buff.Template.RemoveOnSourceDead && buff.Caster is Unit sourceCaster &&
+                        !sourceCaster.RegisterSourceDeathBuff(buff))
+                    {
+                        _effects.Remove(buff);
+                        return;
+                    }
+
                     buff.Triggers.SubscribeEvents();
                     buff.Events.OnBuffStarted(buff, new OnBuffStartedArgs());
+
+                    // Exempt is a transition on applying the grant; remove other RemoveOnExempt
+                    // buffs without deleting the incoming buff itself.
+                    if (buff.Template.Exempt)
+                        TriggerRemoveOnCore(BuffRemoveOn.Exempt, 0, exclude: buff);
 
                     if (buff.Template.BuffId > 0)
                     {
@@ -507,7 +519,8 @@ public partial class Buffs : IBuffs
                     }
 
                     //if (buff.Duration > 0)
-                    if (buff.Duration > 0 || buff.Template.TickEffects.Count > 0)
+                    if (buff.Duration > 0 || buff.Template.TickEffects.Count > 0 ||
+                        (buff.Template.OnActionTime && buff.Template.TickManaCost > 0))
                         buff.SetInUse(true, false);
                     else
                     {
@@ -800,7 +813,9 @@ public partial class Buffs : IBuffs
         }
     }
 
-    public void TriggerRemoveOn(BuffRemoveOn on, uint value = 0)
+    public void TriggerRemoveOn(BuffRemoveOn on, uint value = 0) => TriggerRemoveOnCore(on, value, exclude: null);
+
+    private void TriggerRemoveOnCore(BuffRemoveOn on, uint value, Buff exclude)
     {
         // Create a copy of the list of effects to avoid changing the list while iterating
         IEnumerable<Buff> effects;
@@ -811,7 +826,7 @@ public partial class Buffs : IBuffs
 
         foreach (var effect in effects.ToList())
         {
-            if (effect != null)
+            if (effect != null && !ReferenceEquals(effect, exclude))
             {
                 var template = effect.Template;
 
@@ -861,8 +876,8 @@ public partial class Buffs : IBuffs
                     effect.Exit();
                 else if (template.RemoveOnMove && on == BuffRemoveOn.Move)
                     effect.Exit();
-                else if (template.RemoveOnSourceDead && on == BuffRemoveOn.SourceDead && value == effect.Caster.ObjId)
-                    effect.Exit();//Need to investigate this one
+                else if (template.RemoveOnSourceDead && on == BuffRemoveOn.SourceDead && effect.Caster?.ObjId == value)
+                    effect.Exit();
                 else if (template.RemoveOnStartSkill && on == BuffRemoveOn.StartSkill)
                 {
                     if (value == 0)
