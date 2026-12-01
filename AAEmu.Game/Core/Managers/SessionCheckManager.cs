@@ -68,12 +68,12 @@ public class SessionCheckManager : Singleton<SessionCheckManager>
         }
         catch (TimeoutException)
         {
-            Logger.Warn("Session check {RequestId} timed out for account {AccountId}", request.RequestId, accountId);
+            Logger.Warn("Session check {RequestId} timed out", request.RequestId);
             return SessionCheckStatus.Unavailable;
         }
         catch (Exception exception)
         {
-            Logger.Error(exception, "Session check {RequestId} failed for account {AccountId}", request.RequestId, accountId);
+            Logger.Error(exception, "Session check {RequestId} failed", request.RequestId);
             return SessionCheckStatus.Unavailable;
         }
         finally

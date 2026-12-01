@@ -53,8 +53,8 @@ public class CSSelectCharacterPacket() : GamePacket(CSOffsets.CSSelectCharacterP
         }
         catch (Exception exception)
         {
-            Logger.Error(exception, "Session verification threw while selecting character {CharacterId} for account {AccountId}",
-                character.Id, accountId);
+            Logger.Error(exception, "Session verification threw while selecting character {CharacterId} on connection {ConnectionId}",
+                character.Id, connection.Id);
             status = SessionCheckStatus.Unavailable;
         }
 
@@ -68,8 +68,8 @@ public class CSSelectCharacterPacket() : GamePacket(CSOffsets.CSSelectCharacterP
 
             if (status != SessionCheckStatus.Allowed)
             {
-                Logger.Warn("Rejecting character selection for account {AccountId} character {CharacterId}: session check status {Status}",
-                    accountId, character.Id, status);
+                Logger.Warn("Rejecting character selection for character {CharacterId} on connection {ConnectionId}: session check status {Status}",
+                    character.Id, connection.Id, status);
                 var message = status == SessionCheckStatus.Denied
                     ? "Your session is no longer valid. Please log in again."
                     : "Your account status could not be verified. Please log in again.";
@@ -80,7 +80,8 @@ public class CSSelectCharacterPacket() : GamePacket(CSOffsets.CSSelectCharacterP
             if (!connection.Characters.TryGetValue(character.Id, out var currentCharacter) ||
                 !ReferenceEquals(currentCharacter, character) || character.AccountId != accountId)
             {
-                Logger.Error($"Character {character.Id} not found in list of loaded characters of this account {accountId}");
+                Logger.Error("Character {CharacterId} not found in loaded characters for connection {ConnectionId}",
+                    character.Id, connection.Id);
                 return;
             }
 
@@ -90,8 +91,8 @@ public class CSSelectCharacterPacket() : GamePacket(CSOffsets.CSSelectCharacterP
             }
             catch (Exception exception)
             {
-                Logger.Error(exception, "Failed to enter character {CharacterId} for account {AccountId}",
-                    character.Id, accountId);
+                Logger.Error(exception, "Failed to enter character {CharacterId} on connection {ConnectionId}",
+                    character.Id, connection.Id);
                 connection.Shutdown(SecurityDisconnectReason.ProtocolError);
             }
         }
