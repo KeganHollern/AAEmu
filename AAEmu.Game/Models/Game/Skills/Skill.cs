@@ -533,10 +533,11 @@ public partial class Skill
         if (castTime > 0)
         {
             // Has casting time, schedule a task for it
+            var castTimeDiv10 = (ushort)Math.Clamp(castTime / 10, 0, ushort.MaxValue);
             unit.BroadcastPacket(new SCSkillStartedPacket(Id, TlId, casterCaster, targetCaster, this, skillObject)
             {
-                BaseCastTimeDiv10 = (ushort)(castTime / 10),
-                RealCastTimeDiv10 = (ushort)(castTime / 10), // calculate with adjustments
+                BaseCastTimeDiv10 = castTimeDiv10,
+                RealCastTimeDiv10 = castTimeDiv10, // calculate with adjustments
             }, true);
 
             var castTask = new CastTask(this, unit, casterCaster, target, targetCaster, skillObject)
@@ -1202,7 +1203,7 @@ public partial class Skill
         var weaponAnimId = GetWeaponAttackAnimId(caster);
         var firedPacket = new SCSkillFiredPacket(Id, TlId, casterCaster, targetCaster, this, skillObject)
         {
-            ComputedDelay = (short)totalDelay
+            ComputedDelay = totalDelay
         };
         if (weaponAnimId > 0)
             firedPacket.FireAnimId = weaponAnimId;

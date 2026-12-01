@@ -1,6 +1,7 @@
 ﻿using System.Collections.Concurrent;
 using System.Reflection;
 
+using AAEmu.Commons.Network;
 using AAEmu.Commons.Utils;
 using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Managers.World;
@@ -202,7 +203,7 @@ public sealed class AttackTimingTests
         skill.ScheduleEffects(caster, new SkillCasterUnit(1), caster, new SkillCastUnitTarget(1), null);
         var after = DateTime.UtcNow;
         var packet = caster.Packets.OfType<SCSkillFiredPacket>().Single();
-        await Assert.That(packet.ComputedDelay).IsEqualTo((short)expected);
+        await Assert.That(packet.ComputedDelay).IsEqualTo(expected);
         var task = QueuedTasks().Single();
         await Assert.That(task.TriggerTime >= before.AddMilliseconds(expected)).IsTrue();
         await Assert.That(task.TriggerTime <= after.AddMilliseconds(expected)).IsTrue();
@@ -397,8 +398,8 @@ public sealed class AttackTimingTests
         await Assert.That(second.CastTimeMultiplier).IsEqualTo(0.5f);
         await Assert.That(second.BaseCastingTime).IsEqualTo(0);
         await Assert.That(task.RepeatInterval).IsEqualTo(TimeSpan.FromMilliseconds(360));
-        await Assert.That(firstPacket.ComputedDelay).IsEqualTo((short)500);
-        await Assert.That(secondPacket.ComputedDelay).IsEqualTo((short)700);
+        await Assert.That(firstPacket.ComputedDelay).IsEqualTo(500);
+        await Assert.That(secondPacket.ComputedDelay).IsEqualTo(700);
         await Assert.That(firstPacket.FireAnimId).IsEqualTo(2u);
         await Assert.That(secondPacket.FireAnimId).IsEqualTo(1u);
         var impacts = QueuedTasks().OfType<ApplySkillTask>().OrderBy(impact => impact.Id).ToArray();
@@ -413,6 +414,80 @@ public sealed class AttackTimingTests
         await Assert.That(effect.Hits[1]).IsEqualTo((3u, secondTimeline));
         await Assert.That(callbacks).IsEqualTo(2);
         await Assert.That(caster.AutoAttackTask).IsSameReferenceAs(task);
+    }
+
+    [Test]
+    [Arguments(0, 0, (ushort)10, (ushort)10)]
+    [Arguments(500, 0, (ushort)60, (ushort)10)]
+    [Arguments(90_000, 0, (ushort)9010, (ushort)10)]
+    [Arguments(90_000, 120_000, (ushort)9010, (ushort)12010)]
+    [Arguments(700_000, 700_000, ushort.MaxValue, ushort.MaxValue)]
+    public async Task SkillFiredPacket_EncodesLongDelaysAndChannelingWithoutInt16Truncation(
+        int effectDelayMs, int channelingTimeMs, ushort expectedFireDelay, ushort expectedChanneling)
+    {
+        var skills = new SkillManager(null, null);
+        typeof(SkillManager).GetField("_skillReagents", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(skills, new Dictionary<uint, SkillReagent>());
+        typeof(SkillManager).GetField("_skillProducts", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(skills, new Dictionary<uint, SkillProduct>());
+        Replace(skills);
+
+        var caster = new RecordingCharacter { ObjId = 7 };
+        var skill = new Skill(new SkillTemplate
+        {
+            Id = 16385,
+            EffectDelay = effectDelayMs,
+            ChannelingTime = channelingTimeMs,
+            FireAnim = new Anim { Id = 42 }
+        });
+
+        skill.ScheduleEffects(caster, new SkillCasterUnit(caster.ObjId), caster, new SkillCastUnitTarget(caster.ObjId), null);
+
+        var packet = caster.Packets.OfType<SCSkillFiredPacket>().Single();
+        await Assert.That(packet.ComputedDelay).IsEqualTo(effectDelayMs);
+
+        var body = new PacketStream();
+        packet.Write(body);
+        var stream = new PacketStream(body.GetBytes());
+        await Assert.That(stream.ReadUInt32()).IsEqualTo(16385u);
+        stream.ReadUInt16(); // tl
+        await Assert.That(stream.ReadByte()).IsEqualTo((byte)SkillCasterType.Unit);
+        await Assert.That(stream.ReadBc()).IsEqualTo(caster.ObjId);
+        await Assert.That(stream.ReadByte()).IsEqualTo((byte)SkillCastTargetType.Unit);
+        await Assert.That(stream.ReadBc()).IsEqualTo(caster.ObjId);
+        await Assert.That(stream.ReadUInt16()).IsEqualTo(expectedFireDelay);
+        await Assert.That(stream.ReadUInt16()).IsEqualTo(expectedChanneling);
+        await Assert.That(stream.ReadByte()).IsEqualTo((byte)0);
+        await Assert.That(stream.ReadUInt32()).IsEqualTo(42u);
+        await Assert.That(stream.ReadByte()).IsEqualTo((byte)0);
+        await Assert.That(stream.LeftBytes).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task SkillStartedPacket_SaturatesCastTimesExceedingUInt16Range()
+    {
+        var worldManager = new WorldManager(null, null, null, null, null);
+        Replace(worldManager);
+        Replace(new SkillManager(null, null));
+        Replace(new PermissionManager(Mock.Of<IAccountManager>().Object));
+        Replace(new SkillRequirementsGameData());
+        Replace(new ZoneManager(null, null));
+
+        var world = new WorldInstance(new WorldTemplate { Id = 10 }, 0, true, 0);
+        ((ConcurrentDictionary<uint, WorldInstance>)typeof(WorldManager)
+            .GetField("_worlds", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(worldManager)!)[10] = world;
+        var caster = new RecordingCharacter { ObjId = 7, Hp = 100 };
+        typeof(GameObject).GetField("_parentWorld", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(caster, world);
+        ((ConcurrentDictionary<uint, Unit>)typeof(WorldInstance)
+            .GetField("_units", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(world)!)[caster.ObjId] = caster;
+        var skill = new Skill(new SkillTemplate { Id = 11747, CastingTime = 1_000_000, TargetType = SkillTargetType.Self });
+
+        var result = skill.Use(caster, new SkillCasterUnit(caster.ObjId), new SkillCastUnitTarget(caster.ObjId), null, true, out _);
+
+        await Assert.That(result).IsEqualTo(SkillResult.Success);
+        var started = caster.Packets.OfType<SCSkillStartedPacket>().Single();
+        await Assert.That(started.BaseCastTimeDiv10).IsEqualTo(ushort.MaxValue);
+        await Assert.That(started.RealCastTimeDiv10).IsEqualTo(ushort.MaxValue);
     }
 
     private sealed class RecordingImpact : EffectTemplate

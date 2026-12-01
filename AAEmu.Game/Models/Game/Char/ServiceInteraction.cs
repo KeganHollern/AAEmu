@@ -2,6 +2,7 @@ using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Managers.World;
 using AAEmu.Game.Models.Game.DoodadObj;
 using AAEmu.Game.Models.Game.DoodadObj.Funcs;
+using AAEmu.Game.Models.Game.Housing;
 using AAEmu.Game.Models.Game.NPChar;
 using AAEmu.Game.Models.Game.Quests;
 using AAEmu.Game.Models.Game.Units;
@@ -16,6 +17,16 @@ internal static class ServiceInteraction
 
     internal static bool CanReach(Character character, BaseUnit target, float range = 5f) =>
         IsLiveServiceTarget(character, target) && CenterDistance(character, target) <= range;
+
+    internal static bool CanReachHouse(Character character, House house, float range = 5f)
+    {
+        if (!IsLiveServiceTarget(character, house))
+            return false;
+
+        var gardenRadius = (house.Template?.GardenRadius ?? 0f) * house.Scale;
+        var distance = Math.Max(CenterDistance(character, house) - gardenRadius, 0f);
+        return distance <= range;
+    }
 
     internal static bool CanReachMerchant(Character character, Npc npc)
     {
@@ -45,6 +56,7 @@ internal static class ServiceInteraction
         {
             Npc npc when !npc.Despawned => world.GetNpc(target.ObjId),
             Doodad => (BaseUnit)world.GetDoodad(target.ObjId),
+            House => world.GetUnit(target.ObjId),
             _ => null
         };
         return ReferenceEquals(current, target);

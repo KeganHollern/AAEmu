@@ -15,7 +15,10 @@ public class SCSkillFiredPacket : GamePacket
     private readonly SkillObject _skillObject;
     private readonly Skill _skill;
 
-    public short ComputedDelay { get; set; }
+    public int ComputedDelay { get; set; }
+
+    internal static ushort EncodeDuration10MsWithBias(int milliseconds) =>
+        (ushort)Math.Clamp(Math.Max(0, milliseconds) / 10 + 10, 0, ushort.MaxValue);
 
     /// <summary>
     /// The fire animation ID sent to the client.
@@ -43,8 +46,8 @@ public class SCSkillFiredPacket : GamePacket
         stream.Write(_target);
         stream.Write(_skillObject);
 
-        stream.Write((short)(ComputedDelay / 10 + 10));
-        stream.Write((short)(_skill.Template.ChannelingTime / 10 + 10));
+        stream.Write(EncodeDuration10MsWithBias(ComputedDelay));
+        stream.Write(EncodeDuration10MsWithBias(_skill.Template.ChannelingTime));
         stream.Write((byte)0); // f
         stream.Write(FireAnimId);
         stream.Write((byte)0); // flag

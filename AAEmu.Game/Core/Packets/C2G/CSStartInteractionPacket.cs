@@ -1,6 +1,10 @@
 ﻿using AAEmu.Commons.Network;
 using AAEmu.Game.Core.Network.Game;
 using AAEmu.Game.Core.Packets.G2C;
+using AAEmu.Game.Models.Game.Char;
+using AAEmu.Game.Models.Game.DoodadObj.Static;
+using AAEmu.Game.Models.Game.Housing;
+using AAEmu.Game.Models.Game.Skills;
 using AAEmu.Game.Models.Game.Units;
 using AAEmu.Game.Models.StaticValues;
 
@@ -62,7 +66,8 @@ public class CSStartInteractionPacket() : GamePacket(CSOffsets.CSStartInteractio
         }
 
         var character = Connection.ActiveChar;
-        if (character?.ParentWorld?.GetUnit(npcObjId) is Mate mate)
+        var unit = character?.ParentWorld?.GetUnit(npcObjId);
+        if (unit is Mate mate)
         {
             // r208022 sends mouse button 3 for a world right-click on the horse itself.
             if (mouseButton == 3 && modifierKeys == 0 && character.ParentWorld.MateManager.TryDismountOwnedDriver(character, mate))
@@ -70,5 +75,71 @@ public class CSStartInteractionPacket() : GamePacket(CSOffsets.CSStartInteractio
 
             character.SendPacket(new SCNpcInteractionSkillListPacket(npcObjId, objId, extraInfo, pickId, mouseButton, modifierKeys, [SkillsEnum.SlaveMounting]));
         }
+        else if (unit is House house)
+        {
+            // r208022 sends CSStartInteraction on house right-click without gating by distance.
+            // Enforce the server reach check including garden_radius * scale before answering.
+            if (!ServiceInteraction.CanReachHouse(character, house))
+                return;
+
+            var skills = GetHouseInteractionSkills(character, house);
+            if (skills.Length > 0)
+            {
+                character.SendPacket(new SCNpcInteractionSkillListPacket(npcObjId, objId, extraInfo,
+                    pickId, mouseButton, modifierKeys, skills));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Builds the ascending interaction skill list matching r208022 Housing::GetInteractionSkills (0x33d3a0).
+    /// The client acts on skill_list[0], so ordering 11001 (Construction Info) before any build-step skill
+    /// (11026..18553) opens the construction info window on right-click.
+    /// </summary>
+    internal static uint[] GetHouseInteractionSkills(Character character, House house)
+    {
+        var template = house?.Template;
+        if (template == null)
+            return [];
+
+        if ((house.MaxHp > 0 && house.Hp <= 0) || house.Buffs?.CheckBuff((uint)BuffConstants.RemovalDebuff) == true)
+            return [];
+
+        var unfinished = house.CurrentStep >= 0 && (house.AllAction <= 0 || house.CurrentAction < house.AllAction);
+        if (template.GuardTowerSettingId != 0)
+        {
+            // Guard towers never offer 11001/12106. Unfinished towers offer their claim step skill
+            // to non-pirate expedition members; finished siege engraving (20866) requires active siege state.
+            if (unfinished && character?.Expedition != null && character.Faction?.Id != FactionsEnum.Pirate &&
+                template.BuildSteps.TryGetValue(house.CurrentStep, out var towerStep) && towerStep.SkillId != 0)
+            {
+                return [towerStep.SkillId];
+            }
+
+            return [];
+        }
+
+        // Demolished ordinary house (OwnerId == 0): no interaction skills.
+        if (house.OwnerId == 0)
+            return [];
+
+        var skills = new SortedSet<uint>();
+
+        if (unfinished)
+        {
+            if (template.BuildSteps.TryGetValue(house.CurrentStep, out var step) && step.SkillId != 0)
+                skills.Add(step.SkillId);
+            skills.Add(SkillsEnum.HouseBuildInfo);
+            return [.. skills];
+        }
+
+        // Finished ordinary house: offer Details (12106) only when the house does not declare
+        // attach point 57 (NamePlate01), whose attached plaque doodad owns the interaction instead.
+        var hasNamePlate = template.HasNamePlateAttachPoint ||
+                           template.HousingBindingDoodad?.Any(b => b.AttachPointId == AttachPointKind.NamePlate01) == true;
+        if (!hasNamePlate)
+            skills.Add(SkillsEnum.HouseViewInfo);
+
+        return [.. skills];
     }
 }

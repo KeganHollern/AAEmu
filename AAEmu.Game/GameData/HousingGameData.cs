@@ -69,6 +69,17 @@ public class HousingGameData : Singleton<HousingGameData>, IGameDataLoader
             Logger.Warn("Housing bindings not loaded...");
         }
 
+        var modelsWithNamePlate = new HashSet<uint>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT DISTINCT owner_id FROM model_bindings WHERE owner_type = 'Model' AND attach_point_id = @attach_point_id";
+            command.Parameters.AddWithValue("attach_point_id", (int)AttachPointKind.NamePlate01);
+            command.Prepare();
+            using var reader = new SQLiteWrapperReader(command.ExecuteReader());
+            while (reader.Read())
+                modelsWithNamePlate.Add(reader.GetUInt32("owner_id"));
+        }
+
         using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT * FROM housings";
@@ -77,12 +88,13 @@ public class HousingGameData : Singleton<HousingGameData>, IGameDataLoader
             {
                 while (reader.Read())
                 {
+                    var mainModelId = reader.GetUInt32("main_model_id");
                     var template = new HousingTemplate
                     {
                         Id = reader.GetUInt32("id"),
                         Name = reader.GetString("name"),
                         CategoryId = reader.GetUInt32("category_id"),
-                        MainModelId = reader.GetUInt32("main_model_id"),
+                        MainModelId = mainModelId,
                         DoorModelId = reader.GetUInt32("door_model_id", 0),
                         StairModelId = reader.GetUInt32("stair_model_id", 0),
                         AutoZ = reader.GetBoolean("auto_z", true),
@@ -105,7 +117,8 @@ public class HousingGameData : Singleton<HousingGameData>, IGameDataLoader
                         HousingDecoLimitId = reader.GetUInt32("housing_deco_limit_id", 0),
                         IsSellable = reader.GetBoolean("is_sellable", true),
                         HeavyTax = reader.GetBoolean("heavy_tax", true),
-                        AlwaysPublic = reader.GetBoolean("always_public", true)
+                        AlwaysPublic = reader.GetBoolean("always_public", true),
+                        HasNamePlateAttachPoint = modelsWithNamePlate.Contains(mainModelId)
                     };
                     _housingTemplates.Add(template.Id, template);
 
