@@ -21,6 +21,19 @@ public class NameManager(Lazy<ICharacterManager> characterManager = null, IOptio
         ? characterName
         : null;
 
+    internal static string GetDisplayName(string storedName, bool isDeleted) =>
+        isDeleted && storedName is { Length: > 1 } && storedName[0] == '!'
+            ? storedName[1..]
+            : storedName;
+
+    internal static string NormalizeRemovalName(string name)
+    {
+        var trimmed = name.Trim();
+        if (trimmed.Length > 1 && trimmed[0] == '!')
+            trimmed = trimmed[1..];
+        return trimmed.NormalizeName();
+    }
+
     public uint GetCharacterId(string normalizedCharacterName)
         => _characterNames.TryGetValue(normalizedCharacterName, out var characterId)
         ? characterId

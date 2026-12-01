@@ -34,17 +34,18 @@ public class CharacterFriends(Character owner)
 
     public void RemoveFriend(string name)
     {
-        if (string.IsNullOrEmpty(name))
+        if (string.IsNullOrWhiteSpace(name))
             return;
 
         lock (SaveManager.PersistenceSyncRoot)
         {
-            // Deleted characters leave the active name index, and another character
-            // can reuse their name. A removal must resolve the saved friend IDs.
-            var normalizedName = name.NormalizeName();
+            // Deleted characters leave the active name index, may carry a leading '!'
+            // release tombstone in storage, and another character can reuse their name.
+            // A removal must resolve the saved friend IDs.
+            var normalizedName = NameManager.NormalizeRemovalName(name);
             var friends = FriendMananger.GetFriendInfo([.. FriendsIdList.Keys]);
             var friend = friends
-                .Where(candidate => string.Equals(candidate.Name.NormalizeName(), normalizedName, StringComparison.Ordinal))
+                .Where(candidate => string.Equals(NameManager.NormalizeRemovalName(candidate.Name), normalizedName, StringComparison.Ordinal))
                 .OrderBy(candidate => FriendsIdList[candidate.CharacterId].Id)
                 .FirstOrDefault();
             if (friend == null || !FriendsIdList.TryGetValue(friend.CharacterId, out var value))
