@@ -36,7 +36,10 @@ internal static class SkillRange
             }
         }
 
-        var distance = GetDistance(caster, target);
+        var distance = skill.Id == 13863 && target is Slave passengerSlave &&
+            SlaveManager.TryGetSeatPosition(passengerSlave, AttachPointKind.Passenger0, null, out var seatPosition)
+            ? Math.Max(0, Vector3.Distance(caster.Transform.World.Position, seatPosition) - caster.ModelSize)
+            : GetDistance(caster, target);
         if (!float.IsFinite(distance) || distance > maximum)
             return SkillResult.TooFarRange;
         return distance < minimum ? SkillResult.TooCloseRange : SkillResult.Success;

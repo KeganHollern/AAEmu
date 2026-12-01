@@ -10,4 +10,5 @@ public static class LGOffsets
     // Cluster-private Login/Game extensions, not r208022 client opcodes.
     public const ushort LGModerationResultPacket = 0x005;
     public const ushort LGModerationStatePacket = 0x006;
+    public const ushort LGSessionCheckResultPacket = 0x007;
 }

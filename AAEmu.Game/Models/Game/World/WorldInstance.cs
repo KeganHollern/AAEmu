@@ -584,6 +584,9 @@ public partial class WorldInstance(WorldTemplate template, uint channelId, bool 
         return res;
     }
 
+    internal Character GetCharacterById(uint characterId) =>
+        _characters.Values.FirstOrDefault(character => character.Id == characterId);
+
     /// <summary>
     /// Adds a GameObject to the list of existing objects on the server
     /// </summary>
@@ -592,6 +595,31 @@ public partial class WorldInstance(WorldTemplate template, uint channelId, bool 
     {
         if (obj == null)
             return;
+
+        if (obj is Character character)
+        {
+            if (_objects.TryGetValue(character.ObjId, out var existingObj) && !ReferenceEquals(existingObj, character))
+            {
+                Logger.Warn($"[WorldInstance:{Id}] Replacing stale object {existingObj.ObjId} ({existingObj.GetType().Name}) with Character {character.Name} ({character.Id})");
+                RemoveObject(existingObj);
+            }
+
+            var existingById = GetCharacterById(character.Id);
+            if (existingById != null && !ReferenceEquals(existingById, character))
+            {
+                Logger.Warn($"[WorldInstance:{Id}] Replacing stale Character {existingById.Name} ({existingById.Id}, ObjId={existingById.ObjId}) with ObjId={character.ObjId}");
+                RemoveObject(existingById);
+            }
+
+            _objects[character.ObjId] = character;
+            _baseUnits[character.ObjId] = character;
+            _units[character.ObjId] = character;
+            // Add to server, should already be added at this point, but add it again anyway
+            WorldManager.Instance.TryAddCharacter(character);
+            // Add to instance
+            _characters[character.ObjId] = character;
+            return;
+        }
 
         _objects.TryAdd(obj.ObjId, obj);
 
@@ -603,13 +631,6 @@ public partial class WorldInstance(WorldTemplate template, uint channelId, bool 
             _doodads.TryAdd(doodad.ObjId, doodad);
         if (obj is Npc npc)
             _npcs.TryAdd(npc.ObjId, npc);
-        if (obj is Character character)
-        {
-            // Add to server, should already be added at this point, but add it again anyway
-            WorldManager.Instance.TryAddCharacter(character);
-            // Add to instance
-            _characters.TryAdd(character.ObjId, character);
-        }
         if (obj is Transfer transfer)
             _transfers.TryAdd(transfer.ObjId, transfer);
         if (obj is Gimmick gimmick)
@@ -632,34 +653,34 @@ public partial class WorldInstance(WorldTemplate template, uint channelId, bool 
 
         var res = false;
 
-        res |= _objects.TryRemove(obj.ObjId, out _);
-        if (obj is BaseUnit)
-            res |= _baseUnits.TryRemove(obj.ObjId, out _);
-        if (obj is Unit && _units.TryRemove(obj.ObjId, out var unit))
+        res |= _objects.TryRemove(new KeyValuePair<uint, GameObject>(obj.ObjId, obj));
+        if (obj is BaseUnit baseUnit)
+            res |= _baseUnits.TryRemove(new KeyValuePair<uint, BaseUnit>(obj.ObjId, baseUnit));
+        if (obj is Unit unit && _units.TryRemove(new KeyValuePair<uint, Unit>(obj.ObjId, unit)))
         {
             if (unit is Character or Units.Mate)
                 SusManager.ResetMovementAnalysis(unit);
             res = true;
         }
-        if (obj is Doodad)
-            res |= _doodads.TryRemove(obj.ObjId, out _);
-        if (obj is Npc)
-            res |= _npcs.TryRemove(obj.ObjId, out _);
-        if (obj is Character)
+        if (obj is Doodad doodad)
+            res |= _doodads.TryRemove(new KeyValuePair<uint, Doodad>(obj.ObjId, doodad));
+        if (obj is Npc npc)
+            res |= _npcs.TryRemove(new KeyValuePair<uint, Npc>(obj.ObjId, npc));
+        if (obj is Character character)
         {
             // Server
             // WorldManager.Instance.TryRemoveCharacter(obj.ObjId);
             // Instance
-            res |= _characters.TryRemove(obj.ObjId, out _);
+            res |= _characters.TryRemove(new KeyValuePair<uint, Character>(obj.ObjId, character));
         }
-        if (obj is Transfer)
-            res |= _transfers.TryRemove(obj.ObjId, out _);
-        if (obj is Gimmick)
-            res |= _gimmicks.TryRemove(obj.ObjId, out _);
-        if (obj is Slave)
-            res |= _slaves.TryRemove(obj.ObjId, out _);
+        if (obj is Transfer transfer)
+            res |= _transfers.TryRemove(new KeyValuePair<uint, Transfer>(obj.ObjId, transfer));
+        if (obj is Gimmick gimmick)
+            res |= _gimmicks.TryRemove(new KeyValuePair<uint, Gimmick>(obj.ObjId, gimmick));
+        if (obj is Slave slave)
+            res |= _slaves.TryRemove(new KeyValuePair<uint, Slave>(obj.ObjId, slave));
         if (obj is Units.Mate mate)
-            res |= _mates.TryRemove(mate.ObjId, out _);
+            res |= _mates.TryRemove(new KeyValuePair<uint, Units.Mate>(obj.ObjId, mate));
 
         return res;
     }

@@ -310,7 +310,17 @@ public partial class SlaveManager(WorldInstance parentWorldInstance)
     private static Transform GetShipDeckSupport(Character character, Slave slave, AttachPointKind seat, Doodad wheel)
     {
         var support = character.Transform.Parent;
-        if (support == null || seat != AttachPointKind.Driver || character.Transform.StickyParent != null)
+        if (support == null || character.Transform.StickyParent != null)
+            return null;
+
+        // A passenger standing on the vehicle chassis itself can board its Passenger0 seat.
+        if (seat == AttachPointKind.Passenger0 && wheel == null &&
+            ReferenceEquals(support, slave.Transform) &&
+            slave.Template?.HasPassengerSeat == true &&
+            !slave.IsDead && !slave.AttachmentsRetired)
+            return support;
+
+        if (seat != AttachPointKind.Driver)
             return null;
 
         // The operator can stand on the deck or on the installed cannon before taking its Driver seat.
@@ -368,7 +378,7 @@ public partial class SlaveManager(WorldInstance parentWorldInstance)
         }
         else if (interaction != null)
             position = interaction.Transform.World.Position;
-        else if (seat == AttachPointKind.Driver)
+        else if (seat == AttachPointKind.Driver || (seat == AttachPointKind.Passenger0 && slave.Template.HasPassengerSeat))
             position = slave.Transform.World.Position;
         else
             return false;

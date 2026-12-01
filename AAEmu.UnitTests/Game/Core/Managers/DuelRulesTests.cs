@@ -10,6 +10,7 @@ using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Managers.World;
 using AAEmu.Game.Core.Network.Connections;
 using AAEmu.Game.Core.Network.Game;
+using AAEmu.Game.Core.Packets;
 using AAEmu.Game.Core.Packets.C2G;
 using AAEmu.Game.Core.Packets.G2C;
 using AAEmu.Game.Models.Game;
@@ -18,6 +19,9 @@ using AAEmu.Game.Models.Game.Duels;
 using AAEmu.Game.Models.Game.DoodadObj;
 using AAEmu.Game.Models.Game.Skills;
 using AAEmu.Game.Models.Game.Skills.Effects;
+using AAEmu.Game.Models.Game.Skills.Plots;
+using AAEmu.Game.Models.Game.Skills.Plots.Tree;
+using AAEmu.Game.Models.Game.Skills.Plots.Type;
 using AAEmu.Game.Models.Game.Skills.Static;
 using AAEmu.Game.Models.Game.Skills.Templates;
 using AAEmu.Game.Models.Game.Skills.Effects.Enums;
@@ -540,9 +544,9 @@ public sealed class DuelRulesTests
         field.SetValue(null, value);
     }
 
-    private static DuelSession Connect(Character player)
+    private static DuelSession Connect(Character player, List<Type> sharedBroadcastLog = null)
     {
-        var session = new DuelSession(player.ObjId);
+        var session = new DuelSession(player.ObjId) { SharedBroadcastLog = sharedBroadcastLog };
         player.Connection = new GameConnection(session) { ActiveChar = player };
         return session;
     }
@@ -552,6 +556,7 @@ public sealed class DuelRulesTests
         public Dictionary<uint, uint> Flags { get; } = [];
         public int Countdowns { get; private set; }
         public bool SharedFlagAtStart { get; private set; }
+        public List<Type> SharedBroadcastLog { get; set; }
         public IPAddress Ip => IPAddress.Loopback;
         public uint SessionId => localObjId;
         public Socket Socket => null;
@@ -578,6 +583,9 @@ public sealed class DuelRulesTests
                 case SCOffsets.SCDuelStartedPacket:
                     SharedFlagAtStart = HasSharedFlag(body.ReadBc(), body.ReadBc());
                     break;
+                case SCOffsets.SCDuelEndedPacket:
+                    SharedBroadcastLog?.Add(typeof(SCDuelEndedPacket));
+                    break;
             }
         }
 
@@ -593,6 +601,141 @@ public sealed class DuelRulesTests
         public override void Delete() => Deleted = true;
     }
 
+    [Test]
+    public async Task WinningSkillCast_BroadcastsDamagePacketBeforeDuelEndedAndCombatCleared()
+    {
+        var skills = new SkillManager(null, null);
+        typeof(SkillManager).GetField("_skillReagents", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(skills, new Dictionary<uint, SkillReagent>());
+        typeof(SkillManager).GetField("_skillProducts", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(skills, new Dictionary<uint, SkillProduct>());
+        Install(skills);
+        var timeline = new List<Type>();
+        var first = Player(1);
+        var second = Player(2);
+        first.SharedBroadcastLog = timeline;
+        second.SharedBroadcastLog = timeline;
+        Connect(first, timeline);
+        Connect(second, timeline);
+        _manager.TryCreateDuel(first, second, 30, out var duel);
+        _manager.TryAccept(second, first.Id, out _);
+        duel.Active = true;
+        timeline.Clear();
+
+        var damage = new DamageEffect
+        {
+            Id = 87, DamageType = DamageType.Siege, UseFixedDamage = true,
+            FixedMin = 200, FixedMax = 200, CheckCrime = true
+        };
+        var skill = new Skill(new SkillTemplate { Id = 10135, TargetType = SkillTargetType.AnyUnit });
+        skill.Template.Effects.Add(new SkillEffect
+        {
+            EffectId = damage.Id, Template = damage, ApplicationMethod = SkillEffectApplicationMethod.Target,
+            Friendly = true, NonFriendly = true, Front = true, Back = true, StartLevel = 0, EndLevel = 99, Chance = 100
+        });
+        skill.ApplyEffects(first, new SkillCasterUnit(first.ObjId), second, new SkillCastUnitTarget(second.ObjId), null);
+
+        await Assert.That(second.Hp).IsEqualTo(1);
+        await Assert.That(first.IsInBattle).IsFalse();
+        await Assert.That(second.IsInBattle).IsFalse();
+        var dmgIndex = timeline.IndexOf(typeof(SCUnitDamagedPacket));
+        var clearIndex = timeline.IndexOf(typeof(SCCombatClearedPacket));
+        var duelEndedIndex = timeline.IndexOf(typeof(SCDuelEndedPacket));
+        await Assert.That(dmgIndex).IsGreaterThanOrEqualTo(0);
+        await Assert.That(clearIndex).IsGreaterThan(dmgIndex);
+        await Assert.That(duelEndedIndex).IsGreaterThan(dmgIndex);
+    }
+
+    [Test]
+    public async Task WinningPlotFlush_BroadcastsDamagePacketBeforeDuelEndedAndCombatCleared()
+    {
+        var damage = new DamageEffect
+        {
+            Id = 87, DamageType = DamageType.Siege, UseFixedDamage = true,
+            FixedMin = 200, FixedMax = 200, CheckCrime = true
+        };
+        var skills = new SkillManager(null, null);
+        typeof(SkillManager).GetField("_effects", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(skills, new Dictionary<string, Dictionary<uint, EffectTemplate>>
+            {
+                ["DamageEffect"] = new() { [87] = damage }
+            });
+        Install(skills);
+
+        var timeline = new List<Type>();
+        var first = Player(1);
+        var second = Player(2);
+        first.SharedBroadcastLog = timeline;
+        second.SharedBroadcastLog = timeline;
+        Connect(first, timeline);
+        Connect(second, timeline);
+        _manager.TryCreateDuel(first, second, 30, out var duel);
+        _manager.TryAccept(second, first.Id, out _);
+        duel.Active = true;
+        timeline.Clear();
+
+        var skill = new Skill(new SkillTemplate { Id = 10135, TargetType = SkillTargetType.AnyUnit }) { DuelContext = duel };
+        var plotEvent = new PlotEventTemplate { Id = 1 };
+        plotEvent.Effects.AddLast(new PlotEventEffect
+        {
+            SourceId = PlotEffectSource.OriginalSource,
+            TargetId = PlotEffectTarget.Target,
+            ActualId = 87,
+            ActualType = "DamageEffect"
+        });
+        var node = new PlotNode { Event = plotEvent };
+        var state = new PlotState(first, new SkillCasterUnit(first.ObjId), second, new SkillCastUnitTarget(second.ObjId), null, skill);
+        var targetInfo = new PlotTargetInfo(state) { Source = first, Target = second, EffectedTargets = [second] };
+        var queue = new Queue<(PlotNode, PlotTargetInfo)>();
+        queue.Enqueue((node, targetInfo));
+
+        var flush = typeof(PlotTree).GetMethod("FlushExecutionQueue", BindingFlags.Static | BindingFlags.NonPublic)!;
+        flush.Invoke(null, [queue, state]);
+
+        await Assert.That(second.Hp).IsEqualTo(1);
+        await Assert.That(first.IsInBattle).IsFalse();
+        await Assert.That(second.IsInBattle).IsFalse();
+        var dmgIndex = timeline.IndexOf(typeof(SCUnitDamagedPacket));
+        var clearIndex = timeline.IndexOf(typeof(SCCombatClearedPacket));
+        var duelEndedIndex = timeline.IndexOf(typeof(SCDuelEndedPacket));
+        await Assert.That(dmgIndex).IsGreaterThanOrEqualTo(0);
+        await Assert.That(clearIndex).IsGreaterThan(dmgIndex);
+        await Assert.That(duelEndedIndex).IsGreaterThan(dmgIndex);
+    }
+
+    [Test]
+    public async Task WinningDirectDamageWithPacketBuilder_SendsDamageBeforeCombatCleared()
+    {
+        var timeline = new List<Type>();
+        var first = Player(1);
+        var second = Player(2);
+        first.SharedBroadcastLog = timeline;
+        second.SharedBroadcastLog = timeline;
+        Connect(first, timeline);
+        Connect(second, timeline);
+        _manager.TryCreateDuel(first, second, 30, out var duel);
+        _manager.TryAccept(second, first.Id, out _);
+        duel.Active = true;
+        timeline.Clear();
+
+        var damage = new DamageEffect
+        {
+            Id = 87, DamageType = DamageType.Siege, UseFixedDamage = true,
+            FixedMin = 200, FixedMax = 200, CheckCrime = true
+        };
+        var builder = new CompressedGamePackets();
+        damage.Apply(first, new SkillCasterUnit(first.ObjId), second, new SkillCastUnitTarget(second.ObjId),
+            new CastSkill(10135, 0), new EffectSource(), null, DateTime.UtcNow, builder);
+        if (builder.Packets.Count > 0)
+            first.BroadcastPacket(builder, true);
+
+        await Assert.That(second.Hp).IsEqualTo(1);
+        var dmgIndex = timeline.IndexOf(typeof(SCUnitDamagedPacket));
+        var clearIndex = timeline.IndexOf(typeof(SCCombatClearedPacket));
+        await Assert.That(dmgIndex).IsGreaterThanOrEqualTo(0);
+        await Assert.That(clearIndex).IsGreaterThan(dmgIndex);
+    }
+
     private sealed class TestCharacter : CharacterMock
     {
         public override int Flexibility => 0;
@@ -600,9 +743,19 @@ public sealed class DuelRulesTests
         public override float IncomingDamageMul => 1;
         public int CombatClearCount { get; private set; }
         public bool Died { get; private set; }
+        public List<Type> SharedBroadcastLog { get; set; }
 
         public override void BroadcastPacket(GamePacket packet, bool self)
         {
+            if (packet is CompressedGamePackets compressed)
+            {
+                foreach (var inner in compressed.Packets)
+                    SharedBroadcastLog?.Add(inner.GetType());
+            }
+            else
+            {
+                SharedBroadcastLog?.Add(packet.GetType());
+            }
             if (self && packet is SCCombatClearedPacket)
                 CombatClearCount++;
         }

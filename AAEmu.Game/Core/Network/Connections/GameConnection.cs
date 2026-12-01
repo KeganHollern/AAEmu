@@ -35,6 +35,8 @@ public class GameConnection
     internal object SessionSyncRoot { get; } = new();
     internal bool InGameCompleted { get; private set; }
     internal bool ReturnedToCharacterSelect { get; private set; }
+    private bool _characterSelectionPending;
+    internal bool CharacterSelectionPending => Volatile.Read(ref _characterSelectionPending);
     internal bool MatchesSession(ISession session) => ReferenceEquals(_session, session);
     internal ISession Session => _session;
 
@@ -158,6 +160,28 @@ public class GameConnection
         }
     }
 
+    internal bool TryBeginCharacterSelection()
+    {
+        lock (SessionSyncRoot)
+        {
+            if (IsClosed || !IsAuthenticated || State != GameState.Lobby || ActiveChar != null || _characterSelectionPending)
+                return false;
+            _characterSelectionPending = true;
+            return true;
+        }
+    }
+
+    internal bool EndCharacterSelection()
+    {
+        lock (SessionSyncRoot)
+        {
+            if (!_characterSelectionPending)
+                return false;
+            _characterSelectionPending = false;
+            return true;
+        }
+    }
+
     internal bool TrySelectCharacter(Character character)
     {
         lock (SessionSyncRoot)
@@ -201,6 +225,7 @@ public class GameConnection
         ActiveChar = null;
         State = GameState.Lobby;
         InGameCompleted = false;
+        _characterSelectionPending = false;
         ReturnedToCharacterSelect = target == LeaveWorldTargetType.CharacterSelect;
     }
 
@@ -243,6 +268,7 @@ public class GameConnection
         lock (SessionSyncRoot)
         {
             _authenticationTimer?.Dispose();
+            _characterSelectionPending = false;
             Interlocked.Exchange(ref _closed, 1);
             if (Interlocked.Exchange(ref _disconnected, 1) != 0 || !IsAuthenticated || AccountId == 0)
                 return DisconnectSaveSucceeded;
@@ -301,28 +327,30 @@ public class GameConnection
             _session?.Close();
     }
 
-    public void Kick(string reason)
+    public void Kick(string reason) => Kick(reason, SecurityDisconnectReason.Moderation);
+
+    public void Kick(string reason, SecurityDisconnectReason disconnectReason)
     {
-        RecordDisconnect(SecurityDisconnectReason.Moderation);
+        RecordDisconnect(disconnectReason);
         Interlocked.Exchange(ref _closed, 1);
         // A command can target another session while its packet owns that session's
         // lock. Queue a busy target to avoid two moderation commands waiting on each other.
         if (!Monitor.TryEnter(SessionSyncRoot))
         {
-            _ = Task.Run(() => KickWhenIdle(reason));
+            _ = Task.Run(() => KickWhenIdle(reason, disconnectReason));
             return;
         }
-        try { KickWhenIdle(reason); }
+        try { KickWhenIdle(reason, disconnectReason); }
         finally { Monitor.Exit(SessionSyncRoot); }
     }
 
-    private void KickWhenIdle(string reason)
+    private void KickWhenIdle(string reason, SecurityDisconnectReason disconnectReason)
     {
         lock (SessionSyncRoot)
         {
             RunDisconnectStep(() => DisconnectWithSave(
                 () => SendPacket(new SCKickedPacket(KickedReason.KickByGm, reason)),
-                OnDisconnect, Shutdown));
+                OnDisconnect, () => Shutdown(disconnectReason)));
         }
     }
 

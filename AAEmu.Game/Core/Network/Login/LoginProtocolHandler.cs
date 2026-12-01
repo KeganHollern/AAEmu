@@ -4,6 +4,7 @@ using System.Globalization;
 using AAEmu.Commons.Exceptions;
 using AAEmu.Commons.Network.Core;
 using AAEmu.Commons.Network;
+using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Network.Connections;
 using AAEmu.Game.Core.Packets.L2G;
 using AAEmu.Game.Models.Tasks.ServerLoad;
@@ -50,6 +51,7 @@ public class LoginProtocolHandler : BaseProtocolHandler
         RegisterPacket(LGOffsets.LGRequestInfoPacket, typeof(LGRequestInfoPacket));
         RegisterPacket(LGOffsets.LGModerationResultPacket, typeof(LGModerationResultPacket));
         RegisterPacket(LGOffsets.LGModerationStatePacket, typeof(LGModerationStatePacket));
+        RegisterPacket(LGOffsets.LGSessionCheckResultPacket, typeof(LGSessionCheckResultPacket));
     }
 
     public override void OnConnect(ISession session)
@@ -132,6 +134,7 @@ public class LoginProtocolHandler : BaseProtocolHandler
             }
             _disconnected.TrySetResult();
         }
+        SessionCheckManager.Instance.FailAllPending();
     }
 
     public override void OnReceive(ISession session, byte[] buf, int offset, int bytes)

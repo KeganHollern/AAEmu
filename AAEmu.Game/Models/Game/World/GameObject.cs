@@ -133,7 +133,7 @@ public class GameObject : IGameObject
             unit.FallMovement.Reset();
         Hide();
         Transform?.DetachAll();
-        ParentWorld.RemoveObject(this);
+        ParentWorld?.RemoveObject(this);
         switch (this)
         {
             case Character character:

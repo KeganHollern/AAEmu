@@ -57,6 +57,27 @@ public sealed class SlaveGameDataTests
     }
 
     [Test]
+    public async Task LoadSlaveAttachmentPointLocations_IncludesSiegeTanksAndRedFarmHaulerPassengerSeats()
+    {
+        var data = new SlaveGameData();
+        data.LoadSlaveAttachmentPointLocations();
+
+        foreach (var modelId in new uint[] { 892, 898, 899 })
+        {
+            var points = data.GetAttachPointsForSlave(modelId);
+            await Assert.That(points).IsNotNull();
+            await Assert.That(points.ContainsKey(AttachPointKind.Driver)).IsTrue();
+            await Assert.That(points.ContainsKey(AttachPointKind.Passenger0)).IsTrue();
+            await Assert.That(points.ContainsKey(AttachPointKind.Cannon0)).IsTrue();
+        }
+
+        var hauler = data.GetAttachPointsForSlave(1553);
+        await Assert.That(hauler).IsNotNull();
+        await Assert.That(hauler.ContainsKey(AttachPointKind.Driver)).IsTrue();
+        await Assert.That(hauler.ContainsKey(AttachPointKind.Passenger0)).IsTrue();
+    }
+
+    [Test]
     public async Task ExactClient_LoadsAuthoredMountabilityForEveryVehicle()
     {
         var compact = Environment.GetEnvironmentVariable("AAEMU_COMBAT_TEST_COMPACT");

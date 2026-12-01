@@ -1074,7 +1074,7 @@ public partial class Npc : Unit
         //
         //     // TaskManager.Instance.Schedule(new UnitMove(new Track(), this), TimeSpan.FromMilliseconds(100));
         // }
-        AddDamageAggro(attacker, amount, taggingDamage, creditedPlayer);
+        AddDamageAggro(attacker, amount, taggingDamage ?? amount, creditedPlayer);
         Ai?.OnAggroTargetChanged();
 
         /*

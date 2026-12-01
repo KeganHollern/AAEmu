@@ -1,6 +1,7 @@
 ﻿using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Models.Game;
 using AAEmu.Game.Models.Game.Char;
+using AAEmu.Game.Models.Game.NPChar;
 using AAEmu.Game.Models.Game.Units;
 using AAEmu.Game.Models.Account;
 using AAEmu.Game.Utils.Scripts;
@@ -73,13 +74,24 @@ public class Damage : ICommand
         // If % based, calculate its damage
         if (isPercent)
         {
-            damage = target.MaxHp * damage / 100;
+            damage = (int)Math.Clamp((long)target.MaxHp * damage / 100L, 0, int.MaxValue);
         }
 
         // Only apply if damage > 0 and we have a valid target
         if (damage > 0)
         {
-            target.ReduceCurrentHp(character, damage);
+            if (target is Npc npc)
+            {
+                var oldHp = npc.Hp;
+                npc.ReduceCurrentHp(character, damage);
+                var dealt = Math.Max(0, oldHp - npc.Hp);
+                if (dealt > 0 && !npc.IsDead && npc.Hp > 0)
+                    npc.OnDamageReceived(character, damage, dealt);
+            }
+            else
+            {
+                target.ReduceCurrentHp(character, damage);
+            }
         }
     }
 }

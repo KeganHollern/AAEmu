@@ -103,17 +103,46 @@ public class DuelManager : Singleton<DuelManager>, IDuelManager
         }
     }
 
+    /// <summary>
+    /// Holds a duel completion lease across a batched packet flush (such as Skill.ApplyEffects
+    /// or PlotTree.FlushExecutionQueue) so queued SCUnitDamagedPacket frames are broadcast
+    /// before DuelManager.Stop emits SCDuelEndedPacket and SCCombatClearedPacket.
+    /// </summary>
+    internal EffectLease EnterBatch(BaseUnit caster, Duel duelContext = null)
+    {
+        var casterOwner = caster is Character or Mate ? caster.GetOwnerCharacter() : null;
+        lock (_lock)
+        {
+            var duel = duelContext ?? (casterOwner == null ? null : _duels.GetValueOrDefault(casterOwner.Id));
+            if (duel == null || casterOwner == null ||
+                !IsCurrentCore(duel) || !duel.Active || duel.Ending || duel.ResultPending ||
+                (casterOwner != duel.Challenger && casterOwner != duel.Challenged))
+            {
+                return new EffectLease(null, null, true);
+            }
+            duel.EffectsInFlight++;
+            return new EffectLease(this, duel, true);
+        }
+    }
+
     internal sealed class EffectLease(DuelManager manager, Duel duel, bool allowed) : IDisposable
     {
         private int _disposed;
         public bool Allowed { get; } = allowed;
         public bool IsDuelEffect => duel != null;
+        public bool WillCompleteDuel => manager != null && duel != null && _disposed == 0 && manager.IsFinalPendingEffect(duel);
 
         public void Dispose()
         {
             if (manager != null && Interlocked.Exchange(ref _disposed, 1) == 0)
                 manager.CompleteEffect(duel);
         }
+    }
+
+    private bool IsFinalPendingEffect(Duel duel)
+    {
+        lock (_lock)
+            return duel.ResultPending && duel.EffectsInFlight == 1;
     }
 
     private void CompleteEffect(Duel duel)

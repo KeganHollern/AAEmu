@@ -22,7 +22,7 @@ public sealed partial class AggroSpecialEffectsTests
         ai.Start();
         ai.GoToCombat();
         affected.Transform.Local.SetPosition(new Vector3(distance, 0, 0));
-        affected.AddUnitAggro(AggroKind.Damage, first, 50);
+        affected.OnDamageReceived(first, 50, 50);
         affected.AddUnitAggro(AggroKind.Heal, second, 100);
         other.AddUnitAggro(AggroKind.Heal, first, 100);
         affected.CurrentTarget = first;
