@@ -28,6 +28,8 @@ public class AreaTrigger
     public uint SkillId { get; set; }
     public uint TlId { get; set; }
     public SkillTargetRelation TargetRelation { get; set; }
+    public uint TargetBuffTagId { get; set; }
+    public uint TargetNoBuffTagId { get; set; }
     public BuffTemplate InsideBuffTemplate { get; set; }
     public Dictionary<uint, List<EffectTemplate>> EffectsPerBuff { get; set; } = new();
     internal bool IsGroundGust { get; set; }
@@ -103,7 +105,7 @@ public class AreaTrigger
             return;
         }
 
-        if (SkillTargetingUtil.IsRelationValid(TargetRelation, Caster, unit))
+        if (SkillTargetingUtil.IsRelationValid(TargetRelation, Caster, unit) && MatchesBuffTagFilters(unit))
         {
             unit.IncrementTriggerCount(InsideBuffTemplate.BuffId);
             if (unit.GetTriggerCount(InsideBuffTemplate.BuffId) == 1)
@@ -111,6 +113,15 @@ public class AreaTrigger
                 InsideBuffTemplate.Apply(Caster, new SkillCasterUnit(Caster.ObjId), unit, new SkillCastUnitTarget(unit.ObjId), null, new EffectSource(), null, DateTime.UtcNow);
             }
         }
+    }
+
+    private bool MatchesBuffTagFilters(BaseUnit unit)
+    {
+        if (TargetBuffTagId != 0 && unit.Buffs?.CheckBuffTag(TargetBuffTagId) != true)
+            return false;
+        if (TargetNoBuffTagId != 0 && unit.Buffs?.CheckBuffTag(TargetNoBuffTagId) == true)
+            return false;
+        return true;
     }
 
     private void OnLeave(Unit unit)
@@ -160,37 +171,38 @@ public class AreaTrigger
 
     private void ApplyEffects()
     {
-        if (Caster == null || (InsideBuffTemplate == null && !IsGroundGust))
+        if (Caster == null)
         {
             return;
         }
 
         var insideBuffId = InsideBuffTemplate?.BuffId ?? 0;
-        if (!EffectsPerBuff.TryGetValue(insideBuffId, out var effects))
+        if (!EffectsPerBuff.TryGetValue(insideBuffId, out var effects) || effects == null || effects.Count == 0)
         {
             return;
         }
 
-        var unitsToApply = SkillTargetingUtil.FilterWithRelation(TargetRelation, Caster, Units);
+        List<Unit> unitsSnapshot;
+        lock (_unitsLock)
+            unitsSnapshot = [.. Units];
+
+        var unitsToApply = SkillTargetingUtil.FilterWithRelation(TargetRelation, Caster, unitsSnapshot);
         foreach (var unit in unitsToApply)
         {
+            if (!MatchesBuffTagFilters(unit))
+                continue;
+
             foreach (var effect in effects)
             {
+                if (effect == null)
+                    continue;
                 if (effect is BuffEffect buffEffect && unit.Buffs.CheckBuff(buffEffect.BuffId))
                 {
                     continue;
                 }
 
                 var eff = insideBuffId == 0 ? null : unit.Buffs.GetEffectFromBuffId(insideBuffId);
-                CastAction castAction = null;
-                if (eff != null)
-                {
-                    castAction = new CastBuff(eff);
-                }
-                else
-                {
-                    castAction = new CastSkill(SkillId, 0);
-                }
+                CastAction castAction = eff != null ? new CastBuff(eff) : new CastSkill(SkillId, 0);
 
                 effect.Apply(Caster, new SkillCasterUnit(Caster.ObjId), unit, new SkillCastUnitTarget(unit.ObjId), castAction, new EffectSource(), new SkillObject(), DateTime.UtcNow);
             }

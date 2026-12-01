@@ -1,5 +1,6 @@
 ﻿using AAEmu.Commons.Network;
 using AAEmu.Game.Core.Managers;
+using AAEmu.Game.Core.Packets.G2C;
 using AAEmu.Game.Models.Game.Char;
 using AAEmu.Game.Models.Game.Skills.Buffs;
 using AAEmu.Game.Models.Game.Skills.Templates;
@@ -157,7 +158,8 @@ public class Buff
                     {
                         if (Template.OnActionTime && tickDue)
                         {
-                            Template.TimeToTimeApply(Caster, Owner, this);
+                            if (TryPayTickManaCost())
+                                Template.TimeToTimeApply(Caster, Owner, this);
                             if (Duration == 0 || GetTimeLeft() > 0)
                                 return;
                         }
@@ -167,7 +169,8 @@ public class Buff
                         _count--;
                         if (Template.OnActionTime && _count > 0 && tickDue)
                         {
-                            Template.TimeToTimeApply(Caster, Owner, this);
+                            if (TryPayTickManaCost())
+                                Template.TimeToTimeApply(Caster, Owner, this);
                             if (Duration == 0 || GetTimeLeft() > 0)
                                 return;
                         }
@@ -207,11 +210,34 @@ public class Buff
         EndTime = StartTime.AddMilliseconds(Duration);
     }
 
+    private bool TryPayTickManaCost()
+    {
+        var cost = Template.TickManaCost;
+        if (cost <= 0)
+            return true;
+        if (Owner is not Unit unit || unit.IsDead || unit.Mp < cost)
+            return false;
+
+        unit.Mp -= cost;
+        unit.BroadcastPacket(new SCUnitPointsPacket(unit.ObjId, unit.Hp, unit.Mp), true);
+        return true;
+    }
+
     public void OverwriteWith(Buff newBuff)
     {
         lock (_lock)
         {
+            var previousCaster = Caster;
             ApplyRefreshState(newBuff, DateTime.UtcNow);
+            if (Template.RemoveOnSourceDead && !ReferenceEquals(previousCaster, Caster))
+            {
+                (previousCaster as Unit)?.UnregisterSourceDeathBuff(this);
+                if (Caster is Unit newSource && !newSource.RegisterSourceDeathBuff(this))
+                {
+                    Exit(false);
+                    return;
+                }
+            }
 
             // Remove any tasks associated with this buff using a predicate.
             TaskManager.Instance.RemoveTasks(task =>
@@ -257,6 +283,8 @@ public class Buff
             else
                 Events.OnTimeout(this, new OnTimeoutArgs());
             Triggers.UnsubscribeEvents(!gliderLanding);
+            if (Template.RemoveOnSourceDead)
+                (Caster as Unit)?.UnregisterSourceDeathBuff(this);
             Owner.Buffs.RemoveEffect(this);
             Template.Dispel(Caster, Owner, this, replace);
 

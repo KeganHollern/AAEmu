@@ -2,7 +2,10 @@
 using AAEmu.Game.Core.Managers.World;
 using AAEmu.Game.Models.Game.Char;
 using AAEmu.Game.Models.Game.DoodadObj.Templates;
+using AAEmu.Game.Models.Game.NPChar;
 using AAEmu.Game.Models.Game.Skills;
+using AAEmu.Game.Models.Game.Skills.Effects;
+using AAEmu.Game.Models.Game.Skills.Static;
 using AAEmu.Game.Models.Game.Skills.Templates;
 using AAEmu.Game.Models.Game.Units;
 using AAEmu.Game.Models.Game.World;
@@ -58,14 +61,40 @@ public class DoodadFuncClout : DoodadPhaseFuncTemplate
             areaTrigger.Owner = owner;
         }
 
-        areaTrigger.Caster = caster is Character ? caster : owner;
+        areaTrigger.Caster = caster is Character || (caster is Npc && owner.OwnerObjId == caster.ObjId) ? caster : owner;
 
         areaTrigger.InsideBuffTemplate = SkillManager.Instance.GetBuffTemplate(BuffId);
         areaTrigger.TargetRelation = TargetRelation;
+        areaTrigger.TargetBuffTagId = TargetBuffTagId;
+        areaTrigger.TargetNoBuffTagId = TargetNoBuffTagId;
         areaTrigger.TickRate = Tick;
-        areaTrigger.EffectsPerBuff = new Dictionary<uint, List<EffectTemplate>> { { BuffId, Effects.Select(eid => SkillManager.Instance.GetEffectTemplate(eid)).ToList() } };
         areaTrigger.IsGroundGust = windPhase && Id == 26 && UseOriginSource && BuffId == 0 &&
             caster is Character && caster.ObjId == owner.OwnerObjId;
+
+        var resolvedEffects = Effects
+            .Select(eid => SkillManager.Instance.GetEffectTemplate(eid))
+            .Where(effect => effect != null)
+            .ToList();
+        if (areaTrigger.InsideBuffTemplate == null && !areaTrigger.IsGroundGust)
+        {
+            // Clouts without an inside buff deliver their full effect payload for placed
+            // environmental hazards or unit-owned clouts whose owning unit is the caster with a
+            // sided Friendly/Hostile relation and faction. Other unit-owned / lost-source clouts
+            // only deliver beneficial buffs so an Any-relation hazard cannot hit allies.
+            var usesOwnerRelation = owner.OwnerObjId != 0 &&
+                areaTrigger.Caster.ObjId == owner.OwnerObjId &&
+                TargetRelation is SkillTargetRelation.Friendly or SkillTargetRelation.Hostile &&
+                areaTrigger.Caster.Faction != null;
+            var lostUnitSource = caster is Unit && areaTrigger.Caster.ObjId != caster.ObjId;
+            if ((owner.OwnerObjId != 0 && !usesOwnerRelation) || lostUnitSource)
+            {
+                resolvedEffects = resolvedEffects
+                    .Where(effect => effect is BuffEffect { Buff.Kind: BuffKind.Good })
+                    .ToList();
+            }
+        }
+        var effectKey = areaTrigger.InsideBuffTemplate?.BuffId ?? 0u;
+        areaTrigger.EffectsPerBuff = new Dictionary<uint, List<EffectTemplate>> { { effectKey, resolvedEffects } };
 
         AreaTriggerManager.Instance.AddAreaTrigger(areaTrigger);
 

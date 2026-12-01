@@ -711,6 +711,7 @@ public class Slave : Unit
         InterruptSkills();
         Events.OnDeath(this, new OnDeathArgs { Killer = (Unit)killer, Victim = this });
         Buffs.RemoveEffectsOnDeath();
+        RemoveSourceDeathBuffs();
         killer.BroadcastPacket(new SCUnitDeathPacket(ObjId, killReason, 0, 0, 0, (Unit)killer), true);
 
         var killerCharacter = killer?.GetOwnerCharacter();
