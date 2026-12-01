@@ -9,11 +9,12 @@ public class DoodadFuncPulseTrigger : DoodadPhaseFuncTemplate
     public int NextPhase { get; set; }
 
     /// <summary>
-    /// aaemu-cluster#92: no longer auto-advances phases. The old implementation OverridePhase'd for
-    /// any Character caster and kept its "fired" latch on the SHARED phase-func template object, so
-    /// one player tripping it leaked state into every other world instance. XL's logic-family
-    /// semantics for pulse triggers are unknown; explicit world scripts (the dungeon-script engine)
-    /// drive these cross-doodad transitions instead.
+    /// aaemu-cluster#92 / #127: no longer auto-advances on direct phase entry. The old
+    /// implementation OverridePhase'd for any Character caster and kept its "fired" latch on the
+    /// SHARED phase-func template object, so one player tripping it leaked state into every other
+    /// world instance. Transitions are driven either by an incoming matching
+    /// <see cref="DoodadFuncPulse"/> over explicit <c>RelatedIds</c> or by explicit world scripts
+    /// (the dungeon-script engine).
     ///
     /// MUST keep returning true: upstream always aborted the phase-func chain here, and several
     /// doodads (e.g. 3790/6002 with DoodadFuncRatioChange, 6194 with DoodadFuncTod) rely on that to
