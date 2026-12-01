@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using AAEmu.Game.Core.Packets;
 using AAEmu.Game.Core.Packets.G2C;
+using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Models.Game.Char;
 using AAEmu.Game.Models.Game.Skills.Static;
 using AAEmu.Game.Models.Game.Units;
@@ -232,16 +233,23 @@ public class PlotTree(uint plotId)
     }
     private static void FlushExecutionQueue(Queue<(PlotNode node, PlotTargetInfo targetInfo)> executeQueue, PlotState state)
     {
-
         var packets = new CompressedGamePackets();
-        while (executeQueue.Count > 0 && !state.CancellationRequested())
+        using (DuelManager.Instance.EnterBatch(state.Caster, state.ActiveSkill?.DuelContext))
         {
-            var item = executeQueue.Dequeue();
-            item.node.Execute(state, item.targetInfo, packets);
+            try
+            {
+                while (executeQueue.Count > 0 && !state.CancellationRequested())
+                {
+                    var item = executeQueue.Dequeue();
+                    item.node.Execute(state, item.targetInfo, packets);
+                }
+            }
+            finally
+            {
+                if (packets.Packets.Count > 0)
+                    state.Caster.BroadcastPacket(packets, true);
+            }
         }
-
-        if (packets.Packets.Count > 0)
-            state.Caster.BroadcastPacket(packets, true);
     }
 
     private static void EndPlotChannel(PlotState state)

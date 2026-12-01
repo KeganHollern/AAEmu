@@ -474,7 +474,7 @@ public class DamageEffect : EffectTemplate
             HitType = hitType
         };
 
-        if (packetBuilder != null)
+        if (packetBuilder != null && !duelEffect.WillCompleteDuel)
             packetBuilder.AddPacket(packet);
         else
             trg.BroadcastPacket(packet, true);

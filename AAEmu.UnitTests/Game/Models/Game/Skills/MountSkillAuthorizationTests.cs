@@ -23,6 +23,7 @@ using AAEmu.Game.Models.Game.World.Transform;
 using AAEmu.Game.Models.Game.Mate;
 using AAEmu.Game.Models.Game.NPChar;
 using AAEmu.Game.Models.Game.Skills;
+using AAEmu.Game.Models.Game.Skills.Static;
 using AAEmu.Game.Models.Game.Skills.Templates;
 using AAEmu.Game.Models.Game.Skills.Effects.SpecialEffects;
 using AAEmu.Game.Models.Game.Slaves;
@@ -90,6 +91,9 @@ public partial class MountSkillAuthorizationTests
             .GetField("_slaveMountSkills", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(slaves)!;
         slaveSkills.Add(1, new SlaveMountSkills { SlaveId = 40, MountSkillId = 83 });
         SetInstance(slaves);
+        var models = new ModelManager();
+        Set(models, "_modelTypes", new Dictionary<uint, AAEmu.Game.Models.Game.Models.ModelType>());
+        SetInstance(models);
     }
 
     [After(Test)]
@@ -392,6 +396,65 @@ public partial class MountSkillAuthorizationTests
         _world.SlaveManager.UnbindSlave(_actor, slave.TlId, AttachUnitReason.SlaveBinding);
         await Assert.That(_actor.AttachedPoint).IsEqualTo(AttachPointKind.None);
         await Assert.That(slave.AttachedCharacters).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(46u, 892u)]
+    [Arguments(50u, 898u)]
+    [Arguments(51u, 899u)]
+    [Arguments(146u, 1553u)]
+    public async Task SiegeTankAndHaulerPassenger_UsesAuthoredSeatAndAllowsStandingOnVehicle(uint template, uint model)
+    {
+        SlaveGameData.Instance.LoadSlaveAttachmentPointLocations();
+        var slave = new Slave
+        {
+            ObjId = 52, TlId = 53, Hp = 100, ModelId = model, TemplateId = template,
+            Template = new SlaveTemplate { Id = template, ModelId = model, Mountable = true, HasPassengerSeat = true }
+        };
+        SetWorld(slave, _world);
+        _world.AddObject(slave);
+        slave.Transform.Local.SetPosition(100, 100, 10, 0, 0, 0);
+        var source = new SkillCasterUnit(_actor.ObjId);
+        var target = new SkillCastUnitTarget(slave.ObjId);
+        var skill = new SkillTemplate { Id = 13863, TargetType = SkillTargetType.AnyUnit, MaxRange = 4 };
+        bool CanEnter() => SkillCastAuthorization.CanUseCharacterSkill(_actor, skill, source, target);
+
+        await Assert.That(SlaveManager.TryGetSeatPosition(slave, AttachPointKind.Passenger0, null, out var seatPos)).IsTrue();
+        await Assert.That(Vector3.Distance(seatPos, slave.Transform.World.Position)).IsGreaterThan(1f);
+
+        // Standing near the rear passenger/gunner seat succeeds for both authorization and SkillRange.
+        _actor.Transform.Local.SetPosition(seatPos.X, seatPos.Y - 1.5f, seatPos.Z - 1f);
+        await Assert.That(CanEnter()).IsTrue();
+        await Assert.That(SkillRange.Check(new Skill(skill), _actor, slave)).IsEqualTo(SkillResult.Success);
+
+        // Standing directly on the vehicle chassis (Parent == slave.Transform, StickyParent == null) also succeeds.
+        _actor.Transform.Parent = slave.Transform;
+        _actor.Transform.Local.SetPosition(seatPos.X - 100, seatPos.Y - 100, seatPos.Z - 10);
+        await Assert.That(CanEnter()).IsTrue();
+
+        // Out of range (>4m from seat) is still rejected.
+        _actor.Transform.Parent = null;
+        _actor.Transform.Local.SetPosition(seatPos.X, seatPos.Y - 5f, seatPos.Z);
+        await Assert.That(CanEnter()).IsFalse();
+        await Assert.That(SkillRange.Check(new Skill(skill), _actor, slave)).IsEqualTo(SkillResult.TooFarRange);
+    }
+
+    [Test]
+    public async Task PassengerSeatFallback_UsesVehicleOriginWhenModelHasNoAuthoredAttachmentPoint()
+    {
+        var slave = new Slave
+        {
+            ObjId = 54, TlId = 55, Hp = 100, ModelId = 99999, TemplateId = 999,
+            Template = new SlaveTemplate { Id = 999, ModelId = 99999, Mountable = true, HasPassengerSeat = true }
+        };
+        SetWorld(slave, _world);
+        _world.AddObject(slave);
+        slave.Transform.Local.SetPosition(25, 35, 5);
+
+        await Assert.That(SlaveManager.TryGetSeatPosition(slave, AttachPointKind.Passenger0, null, out var pos)).IsTrue();
+        await Assert.That(pos).IsEqualTo(new Vector3(25, 35, 5));
+        _actor.Transform.Local.SetPosition(26, 35, 5);
+        await Assert.That(SlaveManager.CanEnterPassengerSeat(_actor, slave)).IsTrue();
     }
 
     [Test]

@@ -487,8 +487,8 @@ public partial class InstantGame
                 character.SendPacket(new SCCharacterResurrectedPacket(character.ObjId, pose.Position.X, pose.Position.Y, pose.Position.Z, pose.Rotation.Z));
                 character.SendPacket(new SCUnitPointsPacket(character.ObjId, character.Hp, character.Mp));
             }
-            LeaveWorldForTransfer(character);
-            character.Transform = character.MainWorldPosition.Clone();
+            WorldManager.LeaveWorldForTransfer(character);
+            character.Transform = character.MainWorldPosition.Clone(character);
             character.Transform.InstanceId = WorldManager.DefaultInstanceId;
             character.ParentWorld?.AddObject(character);
             character.SendPacket(
@@ -511,20 +511,10 @@ public partial class InstantGame
     {
         if (character.Transform.InstanceId == WorldManager.DefaultInstanceId || character.MainWorldPosition == null)
             character.MainWorldPosition = character.Transform.CloneDetached(character);
-        LeaveWorldForTransfer(character);
+        WorldManager.LeaveWorldForTransfer(character);
         character.Transform.ApplyWorldSpawnPosition(new WorldSpawnPosition { ZoneId = zoneId, X = x, Y = y, Z = z }, _world.Id);
         _world.AddObject(character);
         character.SendPacket(new SCLoadInstancePacket(_world.Id, zoneId, x, y, z, 0, 0, 0));
-    }
-
-    private static void LeaveWorldForTransfer(Character character)
-    {
-        character.DisabledSetPosition = true;
-        // Attached objects stay in the old world when the player leaves its visible region.
-        character.Transform.StickyParent = null;
-        character.Transform.DetachAll();
-        WorldManager.RemoveVisibleObject(character);
-        character.ParentWorld?.RemoveObject(character);
     }
 
     public void BroadcastPacket(GamePacket packet)

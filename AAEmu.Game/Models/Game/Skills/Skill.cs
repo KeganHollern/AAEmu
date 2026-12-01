@@ -1727,96 +1727,109 @@ public partial class Skill
         var currentWeight = 0;
         // (caster as Character)?.SendMessage($"Effect Random {selectedWeight+1}/{weightedTotal}");
 
-        // Apply the effects that need to happen
-        foreach (var (target, effect) in effectsToApply)
+        // Hold any active duel lease across the effect loop and packet flush so
+        // SCUnitDamagedPacket always precedes SCDuelEndedPacket/SCCombatClearedPacket (#1100).
+        using (DuelManager.Instance.EnterBatch(caster, DuelContext))
         {
-            if (Cancelled)
-                break;
-            // If this item uses Weight, handle the random selector
-            // For example NPC /useskill 13834 has multiple bubble chat effects that need to be picked from
-            // Probably used for some combat and loot skills as well
-            if (effect.Weight > 0)
+            try
             {
-                // Check if we already have a result
-                if (selectedWeight == -1)
-                    continue;
-
-                // If selection is outside the current range, then skip this effect
-                currentWeight += effect.Weight;
-                if (selectedWeight >= currentWeight)
+                // Apply the effects that need to happen
+                foreach (var (target, effect) in effectsToApply)
                 {
-                    continue;
-                }
-
-                // (caster as Character)?.SendMessage($"Selected Effect {effect.EffectId} ({currentWeight}) using {selectedWeight} / {weightedTotal} - Buff {effect.Template.BuffId}");
-                selectedWeight = -1;
-            }
-
-            // Template can be null for some reason.
-            if (effect.Template != null)
-            {
-                // Summon and escape both use the position selected by the normal client action.
-                var preserveSlavePosition = Template.TargetType == SkillTargetType.SummonPos &&
-                    (effect.Template is SpecialEffect { SpecialEffectTypeId: SpecialType.SpawnSlave } ||
-                     EscapeVehicle != null && effect.Template is SpecialEffect { SpecialEffectTypeId: SpecialType.EscapeMySlave });
-                var thisTargetCaster = preserveSlavePosition || ExpiredCostume != null || target.ObjId == targetCaster.ObjId
-                    ? targetCaster
-                    : new SkillCastUnitTarget(target.ObjId);
-
-                if (SkillLaborBatch.Current is { } worldBatch && effect.Template is SpawnEffect or SpawnFishEffect or
-                    NpcSpawnerSpawnEffect or NpcSpawnerDespawnEffect or KillNpcWithoutCorpseEffect)
-                {
-                    worldBatch.AfterCommit(() => effect.Template.Apply(caster, casterCaster, target, thisTargetCaster,
-                        new CastSkill(Template.Id, TlId), new EffectSource(this), skillObject, DateTime.UtcNow));
-                }
-                else if (effect.Template is KillNpcWithoutCorpseEffect nsse)
-                {
-                    // для квеста 3478, требуется чтобы caster был Npc
-                    // для квеста 3993 должен выполняться эффект, а он прерывался из-за неправильного сравнения!
-                    var npc = caster.ParentWorld.GetNpcByTemplateId(nsse.NpcId);
-                    var effectiveNpc = npc ?? target as Npc;
-
-                    // If we have an effective NPC and it is dead, skip the effect - KillNPCWithoutCorpse happens before death
-                    if (effectiveNpc != null && effectiveNpc.IsDead)
+                    if (Cancelled)
+                        break;
+                    // If this item uses Weight, handle the random selector
+                    // For example NPC /useskill 13834 has multiple bubble chat effects that need to be picked from
+                    // Probably used for some combat and loot skills as well
+                    if (effect.Weight > 0)
                     {
-                        // Logger.Warn("Effective NPC is dead, skipping KillNpcWithoutCorpseEffect.");
-                    }
-                    else
-                    {
-                        effect.Template.Apply(npc ?? caster, casterCaster, target, thisTargetCaster, new CastSkill(Template.Id, TlId),
-                            new EffectSource(this), skillObject, DateTime.UtcNow, packets);
-                    }
-                }
-                else
-                {
-                    effect.Template.Apply(caster, casterCaster, target, thisTargetCaster, new CastSkill(Template.Id, TlId), new EffectSource(this), skillObject, DateTime.UtcNow, packets);
+                        // Check if we already have a result
+                        if (selectedWeight == -1)
+                            continue;
 
-                    if (player is { SkillCancelled: true }) { Cancelled = true; }
-                }
-
-                // Destination checks run inside their effect, after the shared source check.
-                // Do not run later effects or grant completion rewards after that rejection.
-                if (Cancelled)
-                    break;
-
-                // Implement consumption of item sets
-                if (effect.ItemSetId > 0)
-                {
-                    // TODO: Check what KindId does (only 1 used in 1.2)
-                    // TODO: Verify items before validating skill
-                    var itemSet = ItemManager.Instance.GetItemSet(effect.ItemSetId);
-                    if (itemSet != null)
-                    {
-                        foreach (var itemSetItem in itemSet.Items)
+                        // If selection is outside the current range, then skip this effect
+                        currentWeight += effect.Weight;
+                        if (selectedWeight >= currentWeight)
                         {
-                            consumedItemTemplates.Add((itemSetItem.Value.ItemId, itemSetItem.Value.Count));
-                            // player.Inventory.ConsumeItem(null, ItemTaskType.SkillEffectConsumption, itemSetItem.Value.ItemId, itemSetItem.Value.Count, null);
+                            continue;
+                        }
+
+                        // (caster as Character)?.SendMessage($"Selected Effect {effect.EffectId} ({currentWeight}) using {selectedWeight} / {weightedTotal} - Buff {effect.Template.BuffId}");
+                        selectedWeight = -1;
+                    }
+
+                    // Template can be null for some reason.
+                    if (effect.Template != null)
+                    {
+                        // Summon and escape both use the position selected by the normal client action.
+                        var preserveSlavePosition = Template.TargetType == SkillTargetType.SummonPos &&
+                            (effect.Template is SpecialEffect { SpecialEffectTypeId: SpecialType.SpawnSlave } ||
+                             EscapeVehicle != null && effect.Template is SpecialEffect { SpecialEffectTypeId: SpecialType.EscapeMySlave });
+                        var thisTargetCaster = preserveSlavePosition || ExpiredCostume != null || target.ObjId == targetCaster.ObjId
+                            ? targetCaster
+                            : new SkillCastUnitTarget(target.ObjId);
+
+                        if (SkillLaborBatch.Current is { } worldBatch && effect.Template is SpawnEffect or SpawnFishEffect or
+                            NpcSpawnerSpawnEffect or NpcSpawnerDespawnEffect or KillNpcWithoutCorpseEffect)
+                        {
+                            worldBatch.AfterCommit(() => effect.Template.Apply(caster, casterCaster, target, thisTargetCaster,
+                                new CastSkill(Template.Id, TlId), new EffectSource(this), skillObject, DateTime.UtcNow));
+                        }
+                        else if (effect.Template is KillNpcWithoutCorpseEffect nsse)
+                        {
+                            // для квеста 3478, требуется чтобы caster был Npc
+                            // для квеста 3993 должен выполняться эффект, а он прерывался из-за неправильного сравнения!
+                            var npc = caster.ParentWorld.GetNpcByTemplateId(nsse.NpcId);
+                            var effectiveNpc = npc ?? target as Npc;
+
+                            // If we have an effective NPC and it is dead, skip the effect - KillNPCWithoutCorpse happens before death
+                            if (effectiveNpc != null && effectiveNpc.IsDead)
+                            {
+                                // Logger.Warn("Effective NPC is dead, skipping KillNpcWithoutCorpseEffect.");
+                            }
+                            else
+                            {
+                                effect.Template.Apply(npc ?? caster, casterCaster, target, thisTargetCaster, new CastSkill(Template.Id, TlId),
+                                    new EffectSource(this), skillObject, DateTime.UtcNow, packets);
+                            }
+                        }
+                        else
+                        {
+                            effect.Template.Apply(caster, casterCaster, target, thisTargetCaster, new CastSkill(Template.Id, TlId), new EffectSource(this), skillObject, DateTime.UtcNow, packets);
+
+                            if (player is { SkillCancelled: true }) { Cancelled = true; }
+                        }
+
+                        // Destination checks run inside their effect, after the shared source check.
+                        // Do not run later effects or grant completion rewards after that rejection.
+                        if (Cancelled)
+                            break;
+
+                        // Implement consumption of item sets
+                        if (effect.ItemSetId > 0)
+                        {
+                            // TODO: Check what KindId does (only 1 used in 1.2)
+                            // TODO: Verify items before validating skill
+                            var itemSet = ItemManager.Instance.GetItemSet(effect.ItemSetId);
+                            if (itemSet != null)
+                            {
+                                foreach (var itemSetItem in itemSet.Items)
+                                {
+                                    consumedItemTemplates.Add((itemSetItem.Value.ItemId, itemSetItem.Value.Count));
+                                    // player.Inventory.ConsumeItem(null, ItemTaskType.SkillEffectConsumption, itemSetItem.Value.ItemId, itemSetItem.Value.Count, null);
+                                }
+                            }
                         }
                     }
+                    else
+                        Logger.Error($"Template not found for Skill[{Template.Id}] Effect[{effect.EffectId}]");
                 }
             }
-            else
-                Logger.Error($"Template not found for Skill[{Template.Id}] Effect[{effect.EffectId}]");
+            finally
+            {
+                if (packets.Packets.Count > 0)
+                    caster.BroadcastPacket(packets, true);
+            }
         }
 
         if (!Cancelled && player != null)
@@ -1849,10 +1862,6 @@ public partial class Skill
                 Logger.Debug($"Consumed item template 1 x {item.TemplateId} ({item.Id}) because of missing reagent information with skill {Template.Id}");
             }
         }
-
-        // Quick Hack
-        if (packets.Packets.Count > 0)
-            caster.BroadcastPacket(packets, true);
 
         // Hack to consume TreasureMap items (don't know how else to add this)
         if (player != null && Template.Id == SkillsEnum.DigUpTreasureChestMarkedOnMap)

@@ -284,7 +284,7 @@ public class GameProtocolHandler : BaseProtocolHandler
             CSOffsets.CSCreateCharacterPacket or CSOffsets.CSEditCharacterPacket or CSOffsets.CSDeleteCharacterPacket or
             CSOffsets.CSSelectCharacterPacket or CSOffsets.CSCancelCharacterDeletePacket;
         if (lobbyPacket)
-            return connection.State == GameState.Lobby && connection.ActiveChar == null;
+            return connection.State == GameState.Lobby && connection.ActiveChar == null && !connection.CharacterSelectionPending;
 
         // Account/UI requests also occur before a character enters the world.
         if (type is CSOffsets.CSRequestUIDataPacket or CSOffsets.CSRestrictCheckPacket or

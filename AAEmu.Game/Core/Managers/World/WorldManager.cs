@@ -1214,6 +1214,31 @@ public class WorldManager(
     }
 
     /// <summary>
+    /// Cleanly detaches and removes a character from their current world instance before transferring
+    /// them to a different world instance. Preserves global server character registration.
+    /// </summary>
+    internal static void LeaveWorldForTransfer(Character character)
+    {
+        if (character == null)
+            return;
+
+        character.DisabledSetPosition = true;
+        // Attached objects stay in the old world when the player leaves its visible region.
+        character.Transform.StickyParent = null;
+        character.Transform.DetachAll();
+        RemoveVisibleObject(character);
+
+        var previousWorld = character.ParentWorld;
+        if (previousWorld == null)
+            return;
+
+        if (previousWorld.DungeonInstance != null)
+            previousWorld.DungeonInstance.CancelAdmission(character);
+        else
+            previousWorld.RemoveObject(character);
+    }
+
+    /// <summary>
     /// Gets a list of all T GameObjects around a given GameObject depending on neighbourhood size
     /// </summary>
     /// <param name="obj"></param>

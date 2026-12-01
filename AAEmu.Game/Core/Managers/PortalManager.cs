@@ -454,12 +454,47 @@ public class PortalManager(ILocalizationManager localizationManager, IWorldManag
         var slaveManager = character.ParentWorld.SlaveManager;
         if (changesInstance)
         {
-            var activeSlave = slaveManager?.GetActiveSlaveByOwnerObjId(character.ObjId);
-            if (activeSlave?.AttachedDoodads.Any(doodad => doodad.ItemId != 0 || doodad.ItemTemplateId != 0) == true)
+            lock (SaveManager.PersistenceSyncRoot)
             {
-                character.SendErrorMessage(ErrorMessageType.SlaveEquipmentLoadedItem);
-                return;
+                var activeSlave = slaveManager?.GetActiveSlaveByOwnerObjId(character.ObjId);
+                if (activeSlave?.AttachedDoodads.Any(doodad => doodad.ItemId != 0 || doodad.ItemTemplateId != 0) == true)
+                {
+                    character.SendErrorMessage(ErrorMessageType.SlaveEquipmentLoadedItem);
+                    return;
+                }
+
+                if (character.DisabledSetPosition || !character.Portals.UseState.TryBeginTeleport(now))
+                {
+                    character.SendErrorMessage(ErrorMessageType.CannotReusePortalInDelayTime);
+                    return;
+                }
+
+                character.Mates?.PrepareForTeleport();
+                character.DisabledSetPosition = true;
+                character.BroadcastPacket(new SCUnitPortalUsedPacket(character.ObjId), true);
+                character.ParentWorld?.MateManager?.RemoveAndDespawnAllActiveOwnedMates(character);
+                slaveManager?.RemoveAndDespawnAllActiveOwnedSlaves(character);
+                WorldManager.LeaveWorldForTransfer(character);
+
+                character.Transform.ApplyWorldTransformToLocalPosition(destination);
+                character.ParentWorld?.AddObject(character);
+                character.SendPacket(
+                    new SCLoadInstancePacket(
+                        destination.InstanceId,
+                        destination.ZoneId,
+                        destination.World.Position.X,
+                        destination.World.Position.Y,
+                        destination.World.Position.Z,
+                        destination.World.Rotation.X.DegToRad(),
+                        destination.World.Rotation.Y.DegToRad(),
+                        destination.World.Rotation.Z.DegToRad()
+                    )
+                );
+                character.SendPacket(new SCTeleportUnitPacket(TeleportReason.Portal, 0, destination.World.Position.X,
+                    destination.World.Position.Y, destination.World.Position.Z,
+                    destination.World.Rotation.Z.DegToRad()));
             }
+            return;
         }
 
         if (character.DisabledSetPosition || !character.Portals.UseState.TryBeginTeleport(now))
@@ -471,25 +506,8 @@ public class PortalManager(ILocalizationManager localizationManager, IWorldManag
         character.Mates?.PrepareForTeleport();
         character.DisabledSetPosition = true;
         character.BroadcastPacket(new SCUnitPortalUsedPacket(character.ObjId), true);
-        if (changesInstance)
-            slaveManager?.RemoveAndDespawnAllActiveOwnedSlaves(character);
 
         character.Transform.ApplyWorldTransformToLocalPosition(destination);
-        if (changesInstance)
-        {
-            character.SendPacket(
-                new SCLoadInstancePacket(
-                    destination.InstanceId,
-                    destination.ZoneId,
-                    destination.World.Position.X,
-                    destination.World.Position.Y,
-                    destination.World.Position.Z,
-                    destination.World.Rotation.X.DegToRad(),
-                    destination.World.Rotation.Y.DegToRad(),
-                    destination.World.Rotation.Z.DegToRad()
-                )
-            );
-        }
 
         character.SendPacket(new SCTeleportUnitPacket(TeleportReason.Portal, 0, destination.World.Position.X,
             destination.World.Position.Y, destination.World.Position.Z,

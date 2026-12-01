@@ -1,4 +1,5 @@
 ﻿using AAEmu.Game.Core.Managers;
+using AAEmu.Game.Core.Managers.World;
 using AAEmu.Game.Core.Packets.G2C;
 using AAEmu.Game.Models.Game.Char;
 using AAEmu.Game.Models.Game.Teleport;
@@ -52,50 +53,77 @@ public class Return : SpecialEffectAction
         if (trp != null)
         {
             // return to main_world
-            character.Mates?.PrepareForTeleport();
-            character.DisabledSetPosition = true;
-            character.SendPacket(
-                new SCLoadInstancePacket(
-                    1,
+            lock (SaveManager.PersistenceSyncRoot)
+            {
+                var crossesInstance = character.Transform.InstanceId != WorldManager.DefaultInstanceId;
+                character.Mates?.PrepareForTeleport();
+                if (crossesInstance)
+                {
+                    character.ParentWorld?.MateManager?.RemoveAndDespawnAllActiveOwnedMates(character);
+                    character.ParentWorld?.SlaveManager?.RemoveAndDespawnAllActiveOwnedSlaves(character);
+                    WorldManager.LeaveWorldForTransfer(character);
+                }
+
+                character.DisabledSetPosition = true;
+                character.Transform = new Transform(
+                    character,
+                    null,
                     trp.ZoneId,
+                    WorldManager.DefaultInstanceId,
                     trp.X,
                     trp.Y,
                     trp.Z,
-                    0,
-                    0,
-                    trp.Yaw.DegToRad()
-                )
-            );
+                    trp.Yaw.DegToRad());
+                if (crossesInstance)
+                    character.ParentWorld?.AddObject(character);
 
-            character.Transform = new Transform(
-                character,
-                null,
-                trp.ZoneId,
-                0,
-                trp.X,
-                trp.Y,
-                trp.Z,
-                trp.Yaw.DegToRad());
+                character.SendPacket(
+                    new SCLoadInstancePacket(
+                        1,
+                        trp.ZoneId,
+                        trp.X,
+                        trp.Y,
+                        trp.Z,
+                        0,
+                        0,
+                        trp.Yaw.DegToRad()
+                    )
+                );
+            }
             //character.MainWorldPosition = null; // we will not delete the return point to the main world
         }
         else if (character.MainWorldPosition != null)
         {
-            character.Mates?.PrepareForTeleport();
-            character.DisabledSetPosition = true;
-            character.SendPacket(
-                new SCLoadInstancePacket(
-                    character.MainWorldPosition.InstanceId,
-                    character.MainWorldPosition.ZoneId,
-                    character.MainWorldPosition.World.Position.X,
-                    character.MainWorldPosition.World.Position.Y,
-                    character.MainWorldPosition.World.Position.Z,
-                    character.MainWorldPosition.World.Rotation.X.DegToRad(),
-                    character.MainWorldPosition.World.Rotation.Y.DegToRad(),
-                    character.MainWorldPosition.World.Rotation.Z.DegToRad()
-                )
-            );
+            lock (SaveManager.PersistenceSyncRoot)
+            {
+                var destinationInstanceId = character.MainWorldPosition.InstanceId;
+                var crossesInstance = character.Transform.InstanceId != destinationInstanceId;
+                character.Mates?.PrepareForTeleport();
+                if (crossesInstance)
+                {
+                    character.ParentWorld?.MateManager?.RemoveAndDespawnAllActiveOwnedMates(character);
+                    character.ParentWorld?.SlaveManager?.RemoveAndDespawnAllActiveOwnedSlaves(character);
+                    WorldManager.LeaveWorldForTransfer(character);
+                }
 
-            character.Transform = character.MainWorldPosition.Clone(character);
+                character.DisabledSetPosition = true;
+                character.Transform = character.MainWorldPosition.Clone(character);
+                if (crossesInstance)
+                    character.ParentWorld?.AddObject(character);
+
+                character.SendPacket(
+                    new SCLoadInstancePacket(
+                        character.MainWorldPosition.InstanceId,
+                        character.MainWorldPosition.ZoneId,
+                        character.MainWorldPosition.World.Position.X,
+                        character.MainWorldPosition.World.Position.Y,
+                        character.MainWorldPosition.World.Position.Z,
+                        character.MainWorldPosition.World.Rotation.X.DegToRad(),
+                        character.MainWorldPosition.World.Rotation.Y.DegToRad(),
+                        character.MainWorldPosition.World.Rotation.Z.DegToRad()
+                    )
+                );
+            }
             //character.MainWorldPosition = null; // we will not delete the return point to the main world
         }
 

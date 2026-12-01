@@ -9,6 +9,7 @@ using AAEmu.Game.Models.Game.Crime;
 using AAEmu.Game.Models.Game.Indun.Events;
 using AAEmu.Game.Models.Game.NPChar;
 using AAEmu.Game.Models.Game.World;
+using AAEmu.Game.Models.Game.World.Transform;
 using AAEmu.Game.Utils;
 
 using NLog;
@@ -338,36 +339,67 @@ public class Dungeon
         {
             if (!PrisonerAccess.CanEnter(character))
                 return;
+
+            WorldSpawnPosition spawnPosition;
+            lock (_lock)
+            {
+                if (IsDestroyed || World == null)
+                    return;
+
+                spawnPosition = ResolveSpawnPosition();
+                if (spawnPosition == null)
+                {
+                    Logger.Info($"World #{World.Id}, does not have default spawn position.");
+                    character.SendErrorMessage(ErrorMessageType.NoServerInstanceResource);
+                    return;
+                }
+            }
+
             Logger.Info($"[Dungeon] Adding player {character.Name} to dungeon {_zoneInstanceId.InstanceId}, {_zoneInstanceId.ZoneId}");
+
+            // Force despawn all mates/slaves of the player in the old world and detach from the old instance first.
+            if (!ReferenceEquals(character.ParentWorld, World))
+            {
+                character.ParentWorld?.MateManager?.RemoveAndDespawnAllActiveOwnedMates(character);
+                character.ParentWorld?.SlaveManager?.RemoveAndDespawnAllActiveOwnedSlaves(character);
+                WorldManager.LeaveWorldForTransfer(character);
+            }
 
             lock (_lock)
             {
+                if (IsDestroyed || World == null)
+                    return;
+
                 // aaemu-cluster#92 (#102): someone is (re)entering, so the instance is no longer
                 // eligible for the empty-instance sweep.
                 _emptySince = null;
 
-                if (!World.HasCharacter(character.Id))
-                {
-                    World.AddObject(character);
-                }
-                else
-                {
-                    Logger.Info($"[Dungeon] Player {character.Name} already exists in dungeon {_zoneInstanceId.InstanceId}, {_zoneInstanceId.ZoneId}. Most likely an error in logic?");
-                }
+                World.AddObject(character);
             }
-
-            // Force despawn all mates of the player in the old world
-            character.ParentWorld?.MateManager?.RemoveAndDespawnAllActiveOwnedMates(character);
 
             if (IsSystem)
             {
-                MoveCharacterToSystemInstance(character);
+                MoveCharacterToSystemInstance(character, spawnPosition);
             }
             else
             {
-                MoveCharacterToDungeon(character);
+                MoveCharacterToDungeon(character, spawnPosition);
             }
         }
+    }
+
+    private WorldSpawnPosition ResolveSpawnPosition()
+    {
+        foreach (var wz in World.Template.XmlWorldZones.Values)
+        {
+            if (wz.ZoneKey == _zoneInstanceId.ZoneId)
+            {
+                World.Template.SpawnPosition = wz.SpawnPosition;
+                break;
+            }
+        }
+
+        return World.Template.SpawnPosition;
     }
 
     internal void CancelAdmission(Character character)
@@ -376,8 +408,14 @@ public class Dungeon
         {
             EnterRequests.Remove(character);
             _leaveRequests.TryRemove(character.Id, out _);
-            if (World?.HasCharacter(character.Id) == true)
-                RemovePlayer(character);
+            if (World != null)
+            {
+                var existingById = World.GetCharacterById(character.Id);
+                if (existingById != null && !ReferenceEquals(existingById, character))
+                    _ = RemovePlayer(existingById);
+                if (World.HasCharacter(character.Id) || ReferenceEquals(World.GetCharacterByObjId(character.ObjId), character))
+                    _ = RemovePlayer(character);
+            }
             character.Events.OnTeamJoin -= OnTeamJoin;
             character.Events.OnTeamKick -= OnTeamLeave;
             character.Events.OnTeamLeave -= OnTeamLeave;
@@ -493,85 +531,58 @@ public class Dungeon
     /// Moves character to instanced dungeon world
     /// </summary>
     /// <param name="character"></param>
-    private void MoveCharacterToSystemInstance(Character character)
+    /// <param name="spawnPosition"></param>
+    private void MoveCharacterToSystemInstance(Character character, WorldSpawnPosition spawnPosition)
     {
-        // we take the coordinates of the zone
-        foreach (var wz in World.Template.XmlWorldZones.Values)
-        {
-            if (wz.ZoneKey == _zoneInstanceId.ZoneId)
-            {
-                World.Template.SpawnPosition = wz.SpawnPosition;
-                break;
-            }
-        }
-        if (World.Template.SpawnPosition != null)
-        {
-            character.DisabledSetPosition = true;
-            //character.MainWorldPosition = character.Transform.CloneDetached(character); // сохраним координаты для возврата в основной мир
-            character.Transform.ApplyWorldSpawnPosition(World.Template.SpawnPosition, World.Id);
-            character.SendPacket(
-                new SCLoadInstancePacket(
-                    World.Id,
-                    _zoneInstanceId.ZoneId,
-                    World.Template.SpawnPosition.X,
-                    World.Template.SpawnPosition.Y,
-                    World.Template.SpawnPosition.Z,
-                World.Template.SpawnPosition.Roll.DegToRad(),
-                World.Template.SpawnPosition.Pitch.DegToRad(),
-                World.Template.SpawnPosition.Yaw.DegToRad()));
+        character.DisabledSetPosition = true;
+        character.Transform.ApplyWorldSpawnPosition(spawnPosition, World.Id);
+        character.SendPacket(
+            new SCLoadInstancePacket(
+                World.Id,
+                _zoneInstanceId.ZoneId,
+                spawnPosition.X,
+                spawnPosition.Y,
+                spawnPosition.Z,
+                spawnPosition.Roll.DegToRad(),
+                spawnPosition.Pitch.DegToRad(),
+                spawnPosition.Yaw.DegToRad()));
 
-            character.Events.OnDungeonLeave += OnDungeonLeave;
-            character.Events.OnDisconnect += OnDisconnect;
-        }
-        else
-        {
-            Logger.Info($"World #{World.Id}, not have default spawn position.");
-            character.SendErrorMessage(ErrorMessageType.NoServerInstanceResource);
-        }
+        character.Events.OnDungeonLeave -= OnDungeonLeave;
+        character.Events.OnDisconnect -= OnDisconnect;
+        character.Events.OnDungeonLeave += OnDungeonLeave;
+        character.Events.OnDisconnect += OnDisconnect;
     }
 
     /// <summary>
     /// Moves character to instanced dungeon world
     /// </summary>
     /// <param name="character"></param>
-    private void MoveCharacterToDungeon(Character character)
+    /// <param name="spawnPosition"></param>
+    private void MoveCharacterToDungeon(Character character, WorldSpawnPosition spawnPosition)
     {
-        // we take the coordinates of the zone
-        foreach (var wz in World.Template.XmlWorldZones.Values)
-        {
-            if (wz.ZoneKey == _zoneInstanceId.ZoneId)
-            {
-                World.Template.SpawnPosition = wz.SpawnPosition;
-                break;
-            }
-        }
-        if (World.Template.SpawnPosition != null)
-        {
-            character.DisabledSetPosition = true;
-            //character.MainWorldPosition = character.Transform.CloneDetached(character); // сохраним координаты для возврата в основной мир
-            character.Transform.ApplyWorldSpawnPosition(World.Template.SpawnPosition, World.Id);
-            character.SendPacket(
-                new SCLoadInstancePacket(
-                    World.Id,
-                    _zoneInstanceId.ZoneId,
-                    World.Template.SpawnPosition.X,
-                    World.Template.SpawnPosition.Y,
-                    World.Template.SpawnPosition.Z,
-                World.Template.SpawnPosition.Roll.DegToRad(),
-                World.Template.SpawnPosition.Pitch.DegToRad(),
-                World.Template.SpawnPosition.Yaw.DegToRad()));
+        character.DisabledSetPosition = true;
+        character.Transform.ApplyWorldSpawnPosition(spawnPosition, World.Id);
+        character.SendPacket(
+            new SCLoadInstancePacket(
+                World.Id,
+                _zoneInstanceId.ZoneId,
+                spawnPosition.X,
+                spawnPosition.Y,
+                spawnPosition.Z,
+                spawnPosition.Roll.DegToRad(),
+                spawnPosition.Pitch.DegToRad(),
+                spawnPosition.Yaw.DegToRad()));
 
-            character.Events.OnTeamJoin += OnTeamJoin;
-            character.Events.OnTeamKick += OnTeamLeave;
-            character.Events.OnTeamLeave += OnTeamLeave;
-            character.Events.OnDungeonLeave += OnDungeonLeave;
-            character.Events.OnDisconnect += OnDisconnect;
-        }
-        else
-        {
-            Logger.Info($"World #{World.Id}, does not have default spawn position.");
-            character.SendErrorMessage(ErrorMessageType.NoServerInstanceResource);
-        }
+        character.Events.OnTeamJoin -= OnTeamJoin;
+        character.Events.OnTeamKick -= OnTeamLeave;
+        character.Events.OnTeamLeave -= OnTeamLeave;
+        character.Events.OnDungeonLeave -= OnDungeonLeave;
+        character.Events.OnDisconnect -= OnDisconnect;
+        character.Events.OnTeamJoin += OnTeamJoin;
+        character.Events.OnTeamKick += OnTeamLeave;
+        character.Events.OnTeamLeave += OnTeamLeave;
+        character.Events.OnDungeonLeave += OnDungeonLeave;
+        character.Events.OnDisconnect += OnDisconnect;
     }
 
     /// <summary>
@@ -580,14 +591,9 @@ public class Dungeon
     /// <param name="character"></param>
     private void LeaveDungeonInstance(Character character)
     {
-        character.Events.OnTeamJoin -= OnTeamJoin;
-        character.Events.OnTeamKick -= OnTeamLeave;
-        character.Events.OnTeamLeave -= OnTeamLeave;
-        character.Events.OnDungeonLeave -= OnDungeonLeave;
-        character.Events.OnDisconnect -= OnDisconnect;
-
-        _leaveRequests.TryRemove(character.Id, out _);
-        _ = RemovePlayer(character);
+        World?.MateManager?.RemoveAndDespawnAllActiveOwnedMates(character);
+        World?.SlaveManager?.RemoveAndDespawnAllActiveOwnedSlaves(character);
+        WorldManager.LeaveWorldForTransfer(character);
 
         if (character.MainWorldPosition == null)
         {
@@ -596,8 +602,9 @@ public class Dungeon
         }
 
         character.DisabledSetPosition = true;
-        character.Transform = character.MainWorldPosition.Clone();
+        character.Transform = character.MainWorldPosition.Clone(character);
         character.Transform.InstanceId = WorldManager.DefaultInstanceId;
+        character.ParentWorld?.AddObject(character);
         character.SendPacket(
             new SCLoadInstancePacket(
                 character.MainWorldPosition.WorldId,
@@ -618,11 +625,9 @@ public class Dungeon
     /// <param name="character"></param>
     private void LeaveSystemInstance(Character character)
     {
-        character.Events.OnDungeonLeave -= OnDungeonLeave;
-        character.Events.OnDisconnect -= OnDisconnect;
-
-        _leaveRequests.TryRemove(character.Id, out _);
-        _ = RemovePlayer(character);
+        World?.MateManager?.RemoveAndDespawnAllActiveOwnedMates(character);
+        World?.SlaveManager?.RemoveAndDespawnAllActiveOwnedSlaves(character);
+        WorldManager.LeaveWorldForTransfer(character);
 
         if (character.MainWorldPosition == null)
         {
@@ -631,8 +636,9 @@ public class Dungeon
         }
 
         character.DisabledSetPosition = true;
-        character.Transform = character.MainWorldPosition.Clone();
+        character.Transform = character.MainWorldPosition.Clone(character);
         character.Transform.InstanceId = WorldManager.DefaultInstanceId;
+        character.ParentWorld?.AddObject(character);
         character.SendPacket(
             new SCLoadInstancePacket(
                 character.MainWorldPosition.WorldId,
@@ -665,7 +671,7 @@ public class Dungeon
                 return;
             }
 
-            if (PlayerInSameTeam(character) && !World.HasCharacter(character.Id))
+            if (PlayerInSameTeam(character) && ReferenceEquals(character.ParentWorld, World) && !World.HasCharacter(character.Id))
             {
                 World.AddObject(character);
             }

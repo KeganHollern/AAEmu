@@ -315,13 +315,15 @@ public class EnterWorldManager(
         if (activeChar != null)
         {
             GameConnection.RunDisconnectStep(() => activeChar.Quests?.PrepareEscortQuestsForDisconnect());
+            GameConnection.RunDisconnectStep(() => AreaTriggerManager.Instance.EvictUnit(activeChar));
             GameConnection.RunDisconnectStep(() => TradeManager.Instance.CancelTrade(activeChar, 0));
+            GameConnection.RunDisconnectStep(() => TrialManager.Instance.HandlePlayerDisconnect(activeChar));
             activeChar.DisabledSetPosition = true;
             GameConnection.RunDisconnectStep(() => activeChar.IsOnline = false);
             activeChar.LeaveTime = DateTime.UtcNow;
             GameConnection.RunDisconnectStep(() => questManager.RemoveQuestTimer(activeChar.Id, 0));
-            GameConnection.RunDisconnectStep(() => activeChar.ParentWorld.MateManager.RemoveAndDespawnAllActiveOwnedMates(activeChar));
-            GameConnection.RunDisconnectStep(() => activeChar.ParentWorld.SlaveManager.RemoveAndDespawnAllActiveOwnedSlaves(activeChar));
+            GameConnection.RunDisconnectStep(() => activeChar.ParentWorld?.MateManager?.RemoveAndDespawnAllActiveOwnedMates(activeChar));
+            GameConnection.RunDisconnectStep(() => activeChar.ParentWorld?.SlaveManager?.RemoveAndDespawnAllActiveOwnedSlaves(activeChar));
             GameConnection.RunDisconnectStep(() => DoodadManager.Instance.CloseCoffersOpenedBy(activeChar));
             GameConnection.RunDisconnectStep(() => activeChar.ForceDismount());
             GameConnection.RunDisconnectStep(() => chatManager.LeaveAllChannels(activeChar));
@@ -331,6 +333,7 @@ public class EnterWorldManager(
             GameConnection.RunDisconnectStep(() => activeChar.BuyBackItems.Wipe());
             foreach (var subscriber in activeChar.Subscribers.ToArray())
                 GameConnection.RunDisconnectStep(subscriber.Dispose);
+            GameConnection.RunDisconnectStep(() => activeChar.Events?.OnDisconnect(this, new OnDisconnectArgs { Player = activeChar }));
         }
 
         try { GameConnection.SaveAndRemoveFromWorld(activeChar); }

@@ -551,9 +551,21 @@ public class IndunManager(
                 if (worldInstance.ChannelId == channelId &&
                     worldInstance.DungeonInstance?.GetZoneGroupId == dungeonZone.ZoneGroupId)
                 {
-                    if (character == null || worldInstance.DungeonInstance.EnterRequests.Contains(character) || worldInstance.HasCharacter(character.Id))
+                    if (character == null || worldInstance.DungeonInstance.EnterRequests.Contains(character))
                     {
                         return worldInstance.DungeonInstance;
+                    }
+
+                    if (worldInstance.HasCharacter(character.Id))
+                    {
+                        if (ReferenceEquals(character.ParentWorld, worldInstance) &&
+                            ReferenceEquals(worldInstance.GetCharacterByObjId(character.ObjId), character))
+                        {
+                            return worldInstance.DungeonInstance;
+                        }
+
+                        Logger.Warn($"[IndunManager] Evicting stale character {character.Name} ({character.Id}) from system instance {worldInstance.Id} before re-entry.");
+                        worldInstance.DungeonInstance.CancelAdmission(character);
                     }
 
                     if (!VerifyDungeonEnterRequirements(dungeonZone, character, team) ||
@@ -655,7 +667,7 @@ public class IndunManager(
 
         // Remove from all possible different types of dungeons
         // System dungeons (mirage/library)
-        foreach (var worldInstance in worldManager.GetWorlds().Where(w => w.HasCharacter(character.Id)))
+        foreach (var worldInstance in worldManager.GetWorlds().Where(w => w.DungeonInstance != null && w.HasCharacter(character.Id)))
         {
 
             character.Events.OnDungeonLeave(worldInstance, new OnDungeonLeaveArgs { Player = character });

@@ -12,6 +12,7 @@ public class Tagging(Unit owner)
     private Dictionary<Character, int> _taggers = [];
     private Character _tagger;
     private uint _tagTeam;
+    private bool _hasMajorityTag;
     // private int _totalDamage;
 
     public Unit Owner { get; } = owner;
@@ -45,12 +46,16 @@ public class Tagging(Unit owner)
             _taggers = [];
             _tagger = null;
             _tagTeam = 0;
+            _hasMajorityTag = false;
             // _totalDamage = 0;
         }
     }
 
     public void AddTagger(Unit checkUnit, int damage, Character creditedPlayer = null, bool killingBlow = false)
     {
+        if (damage <= 0)
+            return;
+
         var player = checkUnit switch
         {
             Character character => character,
@@ -61,52 +66,60 @@ public class Tagging(Unit owner)
         if (player == null)
             return;
 
+        var checkTeam = player.InParty ? TeamManager.Instance?.GetTeamByObjId(player.ObjId) : null;
+
         lock (_lock)
         {
-            var preserveTag = killingBlow && (_tagger != null || _tagTeam != 0);
+            var hadTag = _tagger != null || _tagTeam != 0;
+            var preserveTag = killingBlow && _hasMajorityTag;
 
-            if (_taggers.TryAdd(player, damage))
+            if (_taggers.TryGetValue(player, out var existingDamage))
             {
-                if (!preserveTag)
-                    _tagger ??= player;
+                _taggers[player] = (int)Math.Min((long)existingDamage + damage, int.MaxValue);
             }
             else
             {
-                _taggers[player] += damage;
+                _taggers[player] = damage;
             }
 
-            // The finisher contributes to quest sharing without replacing an existing loot tag.
+            if (!hadTag)
+            {
+                _tagger = player;
+                if (checkTeam != null)
+                    _tagTeam = checkTeam.Id;
+            }
+
+            // Once a majority tagger exists, a finisher still contributes to quest sharing without stealing loot/honor.
             if (preserveTag)
                 return;
 
-            var checkTeam = player.InParty ? TeamManager.Instance.GetTeamByObjId(player.ObjId) : null;
             if (checkTeam != null)
             {
-                var partyDamage = 0;
+                long partyDamage = 0;
                 foreach (var member in checkTeam.Members)
                 {
-                    if (member == null || member.Character == null)
+                    if (member?.Character == null)
                         continue;
 
-                    if (member.Character.GetDistanceTo(Owner, true) <= LootingContainer.MaxLootingRange)
+                    if (member.Character.GetDistanceTo(Owner, true) <= LootingContainer.MaxLootingRange &&
+                        _taggers.TryGetValue(member.Character, out var value))
                     {
-                        // tm is an eligible party member
-                        if (_taggers.TryGetValue(member.Character, out var value))
-                        {
-                            // Tagger is already in the list
-                            partyDamage += value;
-                        }
+                        partyDamage += value;
                     }
                 }
                 // Did the party do more than 50% of the total HP in damage?
                 if (partyDamage > Owner.MaxHp * 0.5)
                 {
                     _tagTeam = checkTeam.Id;
+                    _tagger = player;
+                    _hasMajorityTag = true;
                 }
             }
             else if (_taggers[player] > Owner.MaxHp * 0.5)
             {
                 _tagger = player;
+                _tagTeam = 0;
+                _hasMajorityTag = true;
             }
             // TODO: packet to set red-but-not-aggro HP bar for taggers, "dull red" HP bar for not-taggers
         }

@@ -478,6 +478,171 @@ public sealed class NpcHonorTests
         await Assert.That(player.HonorPoint).IsEqualTo(int.MaxValue);
     }
 
+    [Test]
+    public async Task ProximityAggro_DoesNotTagNpcOrBlockPartyTagOnKill()
+    {
+        var npc = CreateKraken();
+        PrepareDamageAndLoot(npc);
+        var member1 = CreatePlayer(npc.ParentWorld, 1);
+        var member2 = CreatePlayer(npc.ParentWorld, 2);
+        var team = new Team { Id = 1, IsParty = true };
+        team.Members[0] = new TeamMember(member1);
+        team.Members[1] = new TeamMember(member2);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member1, true);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member2, true);
+        _teams[team.Id] = team;
+
+        uint tagTeamAtDeath = 0;
+        npc.Events.OnDeath += (_, _) => tagTeamAtDeath = npc.CharacterTagging.TagTeam;
+
+        // Proximity/sight aggro (taggingDamage == null) must not claim tagging rights.
+        npc.AddUnitAggro(AggroKind.Damage, member2, 1);
+        await Assert.That(npc.CharacterTagging.Tagger).IsNull();
+        await Assert.That(npc.CharacterTagging.TagTeam).IsEqualTo(0u);
+
+        // One-hit kill by member1 claims the party tag so both nearby party members receive honor.
+        npc.ReduceCurrentHp(member1, 100);
+
+        await Assert.That(tagTeamAtDeath).IsEqualTo(team.Id);
+        await Assert.That(member1.HonorPoint).IsEqualTo(100);
+        await Assert.That(member2.HonorPoint).IsEqualTo(100);
+    }
+
+    [Test]
+    public async Task PartyInitialSubMajorityHitThenLethalHit_GrantsHonorToAllNearbyPartyMembers()
+    {
+        var npc = CreateKraken();
+        PrepareDamageAndLoot(npc);
+        var member1 = CreatePlayer(npc.ParentWorld, 1);
+        var member2 = CreatePlayer(npc.ParentWorld, 2);
+        var team = new Team { Id = 7, IsParty = true };
+        team.Members[0] = new TeamMember(member1);
+        team.Members[1] = new TeamMember(member2);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member1, true);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member2, true);
+        _teams[team.Id] = team;
+
+        uint tagTeamAtDeath = 0;
+        npc.Events.OnDeath += (_, _) => tagTeamAtDeath = npc.CharacterTagging.TagTeam;
+
+        // First hit deals < 50% HP; second hit crosses > 50% on the killing blow.
+        DealDamage(member1, npc, 10);
+        await Assert.That(npc.CharacterTagging.TagTeam).IsEqualTo(team.Id);
+        DealDamage(member1, npc, 90);
+
+        await Assert.That(npc.Hp).IsEqualTo(0);
+        await Assert.That(tagTeamAtDeath).IsEqualTo(team.Id);
+        await Assert.That(member1.HonorPoint).IsEqualTo(100);
+        await Assert.That(member2.HonorPoint).IsEqualTo(100);
+    }
+
+    [Test]
+    public async Task SoloFirstHitThenPartyMajorityLethalHit_PromotesPartyTag()
+    {
+        var npc = CreateKraken();
+        PrepareDamageAndLoot(npc);
+        var solo = CreatePlayer(npc.ParentWorld, 1);
+        var member1 = CreatePlayer(npc.ParentWorld, 2);
+        var member2 = CreatePlayer(npc.ParentWorld, 3);
+        var team = new Team { Id = 9, IsParty = true };
+        team.Members[0] = new TeamMember(member1);
+        team.Members[1] = new TeamMember(member2);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member1, true);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member2, true);
+        _teams[team.Id] = team;
+
+        uint tagTeamAtDeath = 0;
+        npc.Events.OnDeath += (_, _) => tagTeamAtDeath = npc.CharacterTagging.TagTeam;
+
+        DealDamage(solo, npc, 20);
+        await Assert.That(npc.CharacterTagging.Tagger).IsSameReferenceAs(solo);
+        await Assert.That(npc.CharacterTagging.TagTeam).IsEqualTo(0u);
+
+        DealDamage(member1, npc, 80);
+
+        await Assert.That(npc.Hp).IsEqualTo(0);
+        await Assert.That(tagTeamAtDeath).IsEqualTo(team.Id);
+        await Assert.That(solo.HonorPoint).IsEqualTo(0);
+        await Assert.That(member1.HonorPoint).IsEqualTo(100);
+        await Assert.That(member2.HonorPoint).IsEqualTo(100);
+    }
+
+    [Test]
+    public async Task PartyFirstHitThenSoloMajorityLethalHit_ClearsTeamTagForSoloMajority()
+    {
+        var npc = CreateKraken();
+        PrepareDamageAndLoot(npc);
+        var member1 = CreatePlayer(npc.ParentWorld, 1);
+        var member2 = CreatePlayer(npc.ParentWorld, 2);
+        var solo = CreatePlayer(npc.ParentWorld, 3);
+        var team = new Team { Id = 11, IsParty = true };
+        team.Members[0] = new TeamMember(member1);
+        team.Members[1] = new TeamMember(member2);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member1, true);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member2, true);
+        _teams[team.Id] = team;
+
+        uint tagTeamAtDeath = 99;
+        Character taggerAtDeath = null;
+        npc.Events.OnDeath += (_, _) =>
+        {
+            tagTeamAtDeath = npc.CharacterTagging.TagTeam;
+            taggerAtDeath = npc.CharacterTagging.Tagger;
+        };
+
+        DealDamage(member1, npc, 20);
+        await Assert.That(npc.CharacterTagging.TagTeam).IsEqualTo(team.Id);
+
+        DealDamage(solo, npc, 80);
+
+        await Assert.That(npc.Hp).IsEqualTo(0);
+        await Assert.That(tagTeamAtDeath).IsEqualTo(0u);
+        await Assert.That(taggerAtDeath).IsSameReferenceAs(solo);
+        await Assert.That(solo.HonorPoint).IsEqualTo(100);
+        await Assert.That(member1.HonorPoint).IsEqualTo(0);
+        await Assert.That(member2.HonorPoint).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DamageCommand_HighHpPercentDoesNotOverflowAndTagsNpc()
+    {
+        var npc = new QuietNpc
+        {
+            ObjId = 101, TemplateId = 7607, Level = 50, MaxHp = 30_000_000, Hp = 30_000_000,
+            Template = new NpcTemplate { HonorPoint = 100 }, ParentWorld = CreateWorld(1)
+        };
+        var member1 = CreatePlayer(npc.ParentWorld, 1);
+        var member2 = CreatePlayer(npc.ParentWorld, 2);
+        var team = new Team { Id = 15, IsParty = true };
+        team.Members[0] = new TeamMember(member1);
+        team.Members[1] = new TeamMember(member2);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member1, true);
+        typeof(Character).GetField("<InParty>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(member2, true);
+        _teams[team.Id] = team;
+        member1.CurrentTarget = npc;
+
+        uint tagTeamAtDeath = 0;
+        npc.Events.OnDeath += (_, _) => tagTeamAtDeath = npc.CharacterTagging.TagTeam;
+
+        var command = new AAEmu.Game.Scripts.Commands.Damage();
+        command.Execute(member1, ["100%"], Mock.Of<AAEmu.Game.Utils.Scripts.IMessageOutput>().Object);
+
+        await Assert.That(npc.Hp).IsEqualTo(0);
+        await Assert.That(tagTeamAtDeath).IsEqualTo(team.Id);
+        await Assert.That(member1.HonorPoint).IsEqualTo(100);
+        await Assert.That(member2.HonorPoint).IsEqualTo(100);
+    }
+
     private QuietNpc CreateKraken()
     {
         // Reviewed r208022 server compact: npcs.id=7607, honor_point=100, level=50.

@@ -136,6 +136,7 @@ public static class Program
                 services.AddSingleton<ICommandAuditStore, CommandAuditStore>();
                 services.AddSingleton<ModerationManager>();
                 services.AddSingleton<IModerationManager>(sp => sp.GetRequiredService<ModerationManager>());
+                services.AddSingleton<SessionCheckManager>();
 
                 services.AddSingleton<AccountManager>();
                 services.AddSingleton<IAccountManager>(sp => sp.GetRequiredService<AccountManager>());

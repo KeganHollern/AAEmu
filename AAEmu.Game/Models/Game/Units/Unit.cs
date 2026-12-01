@@ -1830,9 +1830,9 @@ public partial class Unit : BaseUnit, IUnit
                 npc.Ai?.GetCurrentBehavior() is ReturnStateBehavior or DeadBehavior))
                 return false;
 
-            // Actual damage/taunt input owns tagging. Shared copies below do not.
-            if (kind == AggroKind.Damage && taggingDamage is null or > 0)
-                CharacterTagging.AddTagger(unit, taggingDamage ?? amount, creditedPlayer);
+            // Actual damage input owns tagging. Proximity, taunt, and shared-aggro copies do not.
+            if (kind == AggroKind.Damage && taggingDamage > 0)
+                CharacterTagging.AddTagger(unit, taggingDamage.Value, creditedPlayer);
 
             amount = (int)(amount * (unit.AggroMul / 100.0f));
             amount = (int)(amount * (IncomingAggroMul / 100.0f));
