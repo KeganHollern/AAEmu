@@ -78,6 +78,10 @@ public class PositionAndRotation
     
     public static (short, short, short) ToRollPitchYawShorts(Quaternion q)
     {
+        // Wire packets omit W and the client reconstructs W = +sqrt(1 - X^2 - Y^2 - Z^2).
+        // Negating q preserves the orientation while keeping W >= 0 so yaw > 180 deg does not mirror.
+        if (q.W < 0f)
+            q = -q;
         return ((short)(q.X * short.MaxValue), (short)(q.Y * short.MaxValue), (short)(q.Z * short.MaxValue));
     }
 

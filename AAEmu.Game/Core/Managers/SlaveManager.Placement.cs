@@ -257,8 +257,7 @@ public partial class SlaveManager
 
             // Land drivers use this movement type for the cart and its attached seats.
             // Crossing a visibility boundary publishes the normal entry or departure first.
-            var rotation = vehicle.Transform.World.ToQuaternion();
-            var (roll, pitch, yaw) = PositionAndRotation.ToRollPitchYawShorts(rotation.W < 0 ? -rotation : rotation);
+            var (roll, pitch, yaw) = vehicle.Transform.World.ToRollPitchYawShorts();
             var movement = new VehicleMoveType
             {
                 Type = MoveTypeEnum.Vehicle,

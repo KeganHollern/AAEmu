@@ -21,4 +21,7 @@ public static class SkillsEnum
     public const uint CloseTheScore = 22217; // End of song/stop
     public const uint ItemFusion = 23478;
     public const uint ViewFishFinder = 21902;
+    public const uint HouseBuildInfo = 11001; // Construction Info
+    public const uint HouseViewInfo = 12106; // Details (finished house without name plaque)
+    public const uint HouseDominionDemolish = 12945; // Demolish (Permanent)
 }
