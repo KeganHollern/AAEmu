@@ -47,6 +47,7 @@ public partial class Skill
 {
     private const uint CharacterSlotScroll = 8000002;
     internal bool IsItemProc { get; init; }
+    internal bool IsAiChosen { get; init; }
     private static readonly Dictionary<Character, int> s_executingCharacters = [];
 
     /// <summary>True while a character skill is entering, applying effects, or running a plot.</summary>

@@ -1,6 +1,7 @@
 ﻿using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Managers.World;
 using AAEmu.Game.Core.Packets;
+using AAEmu.Game.Models.Game.Char;
 using AAEmu.Game.Models.Game.NPChar;
 using AAEmu.Game.Models.Game.Skills.Templates;
 using AAEmu.Game.Models.Game.Units;
@@ -78,24 +79,27 @@ public class NpcSpawnerSpawnEffect : EffectTemplate
     {
         first.Spawner.SuppressAutomaticRespawn(first);
         var members = first.GroupInstance?.GetMembers() ?? [first];
+        var summonerTarget = UseSummonerAggroTarget && caster is Npc summonerNpc
+            ? ResolveSummonerAggroTarget(summonerNpc)
+            : null;
         foreach (var npc in members)
         {
             if (UseSummonerAggroTarget && npc.Ai != null)
             {
-                if (LifeTime == 0)
+                if (caster is Npc)
                 {
-                    // Preserve the ordinary effect's nearby hostile-NPC target rule.
-                    var units = WorldManager.GetAround<Npc>(npc, npc.Template.SightRangeScale * 30f);
-                    foreach (var enemy in units.Where(enemy => npc.CanAttack(enemy)))
+                    if (summonerTarget != null && CanEngageInheritedTarget(npc, summonerTarget))
                     {
-                        npc.AddUnitAggro(AggroKind.Damage, enemy, 1);
+                        npc.AddUnitAggro(AggroKind.Damage, summonerTarget, 1);
                         npc.Ai?.OnAggroTargetChanged();
-                        enemy.AddUnitAggro(AggroKind.Damage, npc, 1);
                     }
                 }
-                else
+                else if (caster is Character playerCaster)
                 {
-                    npc.AddUnitAggro(AggroKind.Damage, target is Npc targetNpc ? targetNpc : (Unit)caster, 1);
+                    // Player summoners (e.g. quest-item summons) have no aggro table:
+                    // aim the add at the player's NPC target, or else at the player.
+                    var victim = target is Npc targetNpc ? (Unit)targetNpc : playerCaster;
+                    npc.AddUnitAggro(AggroKind.Damage, victim, 1);
                     npc.Ai?.OnAggroTargetChanged();
                 }
             }
@@ -103,6 +107,50 @@ public class NpcSpawnerSpawnEffect : EffectTemplate
             if (LifeTime > 0)
                 ScheduleDespawn(npc, TimeSpan.FromSeconds(LifeTime));
         }
+    }
+
+    private static Unit ResolveSummonerAggroTarget(Npc summoner)
+    {
+        if (summoner == null)
+            return null;
+
+        if (summoner.CurrentAggroTarget is Unit current && IsValidSummonerTarget(summoner, current))
+            return current;
+
+        foreach (var entry in summoner.AggroTable.Values
+                     .OrderByDescending(aggro => aggro.TotalAggro)
+                     .ThenBy(aggro => aggro.Owner?.ObjId ?? uint.MaxValue))
+        {
+            if (IsValidSummonerTarget(summoner, entry.Owner))
+                return entry.Owner;
+        }
+
+        return null;
+    }
+
+    private static bool IsValidSummonerTarget(Npc summoner, Unit candidate)
+    {
+        if (candidate == null || ReferenceEquals(candidate, summoner) || candidate.IsDead)
+            return false;
+        if (candidate is Npc candidateNpc && candidateNpc.Despawned)
+            return false;
+        if (summoner.ParentWorld != null && candidate.ParentWorld != null &&
+            !ReferenceEquals(summoner.ParentWorld, candidate.ParentWorld))
+            return false;
+        if (summoner.Region != null && !summoner.UnitIsVisible(candidate))
+            return false;
+        if (summoner.Faction != null && candidate.Faction != null && !summoner.CanAttack(candidate))
+            return false;
+        return true;
+    }
+
+    private static bool CanEngageInheritedTarget(Npc summoned, Unit candidate)
+    {
+        if (ReferenceEquals(summoned, candidate))
+            return false;
+        if (summoned.Faction != null && candidate.Faction != null && !summoned.CanAttack(candidate))
+            return false;
+        return true;
     }
 
     protected virtual void ScheduleDespawn(Npc npc, TimeSpan delay)

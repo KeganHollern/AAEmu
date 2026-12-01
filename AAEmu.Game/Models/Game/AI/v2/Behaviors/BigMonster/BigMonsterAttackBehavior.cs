@@ -70,7 +70,7 @@ public class BigMonsterAttackBehavior : BaseCombatBehavior
         if (skillTemplate == null)
             return;
 
-        UseSkill(new Skill(skillTemplate), Ai.Owner.CurrentTarget, selectedSkill.SkillDelay);
+        UseSkill(new Skill(skillTemplate) { IsAiChosen = true }, Ai.Owner.CurrentTarget, selectedSkill.SkillDelay);
         _strafeDuringDelay = selectedSkill.StrafeDuringDelay;
 
         #endregion

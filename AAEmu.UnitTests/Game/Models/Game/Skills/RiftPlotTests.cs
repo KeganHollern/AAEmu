@@ -1,3 +1,4 @@
+using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Network.Game;
 using AAEmu.Game.Models.Game.AI.v2.AiCharacters;
 using AAEmu.Game.Models.Game.NPChar;
@@ -32,10 +33,12 @@ public sealed class RiftPlotTests
     public void TearDown() => WorldInstanceField.SetValue(null, _previousWorldManager);
 
     [Test]
-    [Arguments(true, 15298u, true)]
-    [Arguments(false, 15298u, false)]
-    [Arguments(true, 15373u, false)]
-    public async Task FlytrapIdleTransitions_KeepOnlyTheOwnedOnSpawnPlot(bool eventOwned, uint skillId, bool keepPlot)
+    [Arguments(true, false, true)]
+    [Arguments(false, false, true)]
+    [Arguments(true, true, false)]
+    [Arguments(false, true, false)]
+    public async Task FlytrapIdleTransitions_CancelOnlyAiChosenSkillsAndPreserveAuthoredPlots(
+        bool eventOwned, bool isAiChosen, bool keepPlot)
     {
         var npc = new WaveController { ObjId = 100, TemplateId = 8052, Template = new NpcTemplate() };
         npc.Template.BindSkills([new NpcSkill { SkillId = 15298, SkillUseCondition = SkillUseConditionKind.OnSpawn }]);
@@ -44,10 +47,10 @@ public sealed class RiftPlotTests
         ai.Start();
         if (eventOwned)
             npc.TowerDefenseSpawnToken = new("occurrence", "rift.crimson.ynystere", "ynystere-1", 1, 1, "wave");
-        var skill = new Skill(new SkillTemplate { Id = skillId, PlotOnly = true });
+        var skill = new Skill(new SkillTemplate { Id = 15298, PlotOnly = true }) { IsAiChosen = isAiChosen };
 
-        // The controller enters idle after its empty command set, then holds position.
-        // Give each transition its own active plot so a cancellation in either one fails the test.
+        // The controller enters idle, then holds position.
+        // Authored/scripted plots (IsAiChosen=false) survive both transitions; AI-chosen skills are cancelled.
         var idle = Plot.PrepareRun(npc, null, npc, null, null, skill);
         ai.GoToIdle();
         await Assert.That(idle.CancellationRequested()).IsEqualTo(!keepPlot);
@@ -55,8 +58,32 @@ public sealed class RiftPlotTests
         ai.GoToDefaultBehavior();
         await Assert.That(hold.CancellationRequested()).IsEqualTo(!keepPlot);
 
+        // Explicit full InterruptSkills() still cancels authored plots (e.g. stun/death/despawn).
         npc.InterruptSkills();
         await Assert.That(hold.CancellationRequested()).IsTrue();
+    }
+
+    [Test]
+    [Arguments(SkillUseConditionKind.InCombat, true)]
+    [Arguments(SkillUseConditionKind.InAlert, true)]
+    [Arguments(SkillUseConditionKind.OnSpawn, false)]
+    [Arguments(SkillUseConditionKind.InIdle, false)]
+    [Arguments(SkillUseConditionKind.OnDeath, false)]
+    [Arguments(SkillUseConditionKind.OnDespawn, false)]
+    public async Task GetNpSkillTemplate_MarksOnlyInCombatAndInAlertAsAiChosen(
+        SkillUseConditionKind condition, bool expectedAiChosen)
+    {
+        var manager = new SkillManager(null, null);
+        typeof(SkillManager).GetField("_skills", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(manager, new Dictionary<uint, SkillTemplate>
+            {
+                [15298] = new() { Id = 15298, IgnoreGlobalCooldown = true }
+            });
+
+        var skill = manager.GetNpSkillTemplate(new NpcSkill { SkillId = 15298, SkillUseCondition = condition });
+
+        await Assert.That(skill).IsNotNull();
+        await Assert.That(skill.IsAiChosen).IsEqualTo(expectedAiChosen);
     }
 
     [Test]

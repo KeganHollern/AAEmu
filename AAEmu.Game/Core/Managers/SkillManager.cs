@@ -243,7 +243,12 @@ public partial class SkillManager(IAnimationManager animationManager, IPlotManag
             }
         }
 
-        return skillTemplate != null ? new Skill(skillTemplate) : null;
+        return skillTemplate != null
+            ? new Skill(skillTemplate)
+            {
+                IsAiChosen = npcSkill.SkillUseCondition is SkillUseConditionKind.InCombat or SkillUseConditionKind.InAlert
+            }
+            : null;
     }
 
     public void Load()

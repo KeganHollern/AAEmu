@@ -1040,10 +1040,17 @@ public partial class Unit : BaseUnit, IUnit
     }
     */
 
-    public override void InterruptSkills()
+    public override void InterruptSkills() => InterruptSkills(onlyAiChosen: false);
+
+    internal void InterruptAiSkills() => InterruptSkills(onlyAiChosen: true);
+
+    private void InterruptSkills(bool onlyAiChosen)
     {
-        ActivePlotState?.RequestCancellation();
+        if (ActivePlotState != null && (!onlyAiChosen || ActivePlotState.ActiveSkill?.IsAiChosen == true))
+            ActivePlotState.RequestCancellation();
         if (SkillTask == null)
+            return;
+        if (onlyAiChosen && SkillTask.Skill?.IsAiChosen != true)
             return;
         switch (SkillTask)
         {

@@ -5,6 +5,7 @@ using AAEmu.Game.Core.Network.Game;
 using AAEmu.Game.Core.Packets.G2C;
 using AAEmu.Game.Models.Game.Char;
 using AAEmu.Game.Models.Game.Quests;
+using AAEmu.Game.Models.Game.Quests.Acts;
 using AAEmu.Game.Models.Game.Quests.Static;
 using AAEmu.Game.Models.Game.Quests.Templates;
 #pragma warning disable IDE0051
@@ -222,6 +223,43 @@ public class QuestTests
 
         // Act & Assert
         Assert.Throws<IndexOutOfRangeException>(() => quest.Objectives[10] = 1);
+    }
+
+    [Test]
+    [Arguments(40800, 40800, 40800)]
+    [Arguments(0, 40800, 0)]
+    public async Task RewardComponent_WithTwoSupplyExpActs_PaysOnlyTheFirstAct(int firstExp, int secondExp, int expectedTotalExp)
+    {
+        var quest = SetupQuest(out var mockOwner, out var mockQuestTemplate, out _, out _, out _, out _, out _);
+        var earnedExp = 0;
+        var calls = 0;
+        mockOwner.AddExp(Any<int>(), Any<bool>()).Callback((int delta, bool _) =>
+        {
+            earnedExp += delta;
+            calls++;
+        });
+
+        var template = new QuestTemplate { Id = 6315 };
+        var rewardComponentTemplate = new QuestComponentTemplate(template)
+        {
+            Id = 27053,
+            KindId = QuestComponentKind.Reward
+        };
+        var firstAct = new QuestActSupplyExp(rewardComponentTemplate) { ActId = 38063, DetailId = 1278, Exp = firstExp };
+        var secondAct = new QuestActSupplyExp(rewardComponentTemplate) { ActId = 38064, DetailId = 1279, Exp = secondExp };
+        rewardComponentTemplate.ActTemplates.Add(firstAct);
+        rewardComponentTemplate.ActTemplates.Add(secondAct);
+        template.Components[rewardComponentTemplate.Id] = rewardComponentTemplate;
+        quest.Template = template;
+
+        var step = new QuestStep(QuestComponentKind.Reward, quest);
+        var component = new QuestComponent(step, rewardComponentTemplate);
+
+        var ok = component.RunComponent();
+
+        await Assert.That(ok).IsTrue();
+        await Assert.That(calls).IsEqualTo(1);
+        await Assert.That(earnedExp).IsEqualTo(expectedTotalExp);
     }
 
     #endregion

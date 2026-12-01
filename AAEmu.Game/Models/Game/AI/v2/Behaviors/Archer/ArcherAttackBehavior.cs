@@ -101,7 +101,7 @@ public class ArcherAttackBehavior : BaseCombatBehavior
         if (skillTemplate == null)
             return;
 
-        UseSkill(new Skill(skillTemplate), Ai.Owner.CurrentTarget, skillTemplate.CastingTime); // TODO выбрать правильный delay
+        UseSkill(new Skill(skillTemplate) { IsAiChosen = true }, Ai.Owner.CurrentTarget, skillTemplate.CastingTime); // TODO выбрать правильный delay
 
         #endregion
     }
