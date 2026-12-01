@@ -54,9 +54,10 @@ public class CharacterBlocked(Character owner)
                 {
                     while (reader.Read())
                     {
+                        var deleted = reader.GetInt32("deleted") != 0;
                         var template = new Blocked
                         {
-                            Name = reader.GetString("name"),
+                            Name = NameManager.GetDisplayName(reader.GetString("name"), deleted),
                             CharacterId = reader.GetUInt32("id"),
                         };
                         blockedList.Add(template);
@@ -185,14 +186,57 @@ public class CharacterBlocked(Character owner)
     {
         if (string.IsNullOrWhiteSpace(name))
             return;
-        var id = NameManager.Instance.GetCharacterId(name.NormalizeName());
+
+        // Deleted characters leave the active name index, may carry a leading '!'
+        // release tombstone in storage, and another character can reuse their name.
+        // Resolve against saved blocked IDs first so removals work for active,
+        // deleted, and reused-name entries without hitting the active name index.
+        var normalizedName = NameManager.NormalizeRemovalName(name);
+        uint id = 0;
+        string removedName = null;
+        List<uint> unresolvedIds = null;
+
+        lock (_sync)
+        {
+            foreach (var candidateId in BlockedList.Keys.OrderBy(static key => key))
+            {
+                var candidateName = NameManager.Instance.GetCharacterName(candidateId);
+                if (string.IsNullOrEmpty(candidateName))
+                {
+                    unresolvedIds ??= [];
+                    unresolvedIds.Add(candidateId);
+                    continue;
+                }
+
+                if (string.Equals(NameManager.NormalizeRemovalName(candidateName), normalizedName, StringComparison.Ordinal))
+                {
+                    id = candidateId;
+                    removedName = NameManager.NormalizeRemovalName(candidateName);
+                    break;
+                }
+            }
+        }
+
+        if (id == 0 && unresolvedIds is { Count: > 0 })
+        {
+            var blocked = GetBlockedInfo(unresolvedIds)
+                .Where(candidate => string.Equals(NameManager.NormalizeRemovalName(candidate.Name), normalizedName, StringComparison.Ordinal))
+                .OrderBy(candidate => candidate.CharacterId)
+                .FirstOrDefault();
+            if (blocked != null)
+            {
+                id = blocked.CharacterId;
+                removedName = blocked.Name;
+            }
+        }
+
         lock (_sync)
         {
             if (id == 0 || !BlockedList.Remove(id))
                 return;
             _removedBlocked[id] = ++_changeSequence;
         }
-        Owner.SendPacket(new SCDeleteBlockedUserPacket(id, true, NameManager.Instance.GetCharacterName(id), 0));
+        Owner.SendPacket(new SCDeleteBlockedUserPacket(id, true, removedName ?? normalizedName, 0));
     }
 
     private static Blocked FormatBlocked(Character blocked)

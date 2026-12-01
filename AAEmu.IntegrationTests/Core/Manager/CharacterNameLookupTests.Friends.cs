@@ -16,13 +16,18 @@ public sealed partial class CharacterNameLookupTests
     private const uint SecondFriendRowId = 9_438_012;
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void RemoveFriend_DeletedCharacterOrReusedName_RemovesTheSavedIdentity(bool reusedName)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void RemoveFriend_DeletedCharacterOrReusedName_RemovesTheSavedIdentity(bool releaseName, bool reusedName)
     {
-        MarkAccentDeleted(reusedName);
+        MarkAccentDeleted(releaseName, reusedName);
         using var scope = new FriendLookupScope();
         var book = scope.LoadBook(AccentId);
+
+        var loaded = Assert.Single(FriendMananger.GetFriendInfo([AccentId]));
+        Assert.Equal("Éva", loaded.Name);
 
         book.RemoveFriend("ÉVA");
         scope.SaveBook(book);
@@ -49,9 +54,33 @@ public sealed partial class CharacterNameLookupTests
     }
 
     [Fact]
-    public void RemoveFriend_DeletedAndRecreatedNames_RemovesOneSavedIdentityPerRequest()
+    public void RemoveFriend_DeletedWithReleasePrefix_PreservesAccentSibling()
     {
-        MarkAccentDeleted(true);
+        MarkAccentDeleted(releaseName: true, reusedName: false);
+        using var scope = new FriendLookupScope();
+        var book = scope.LoadBook(PlainId, AccentId);
+
+        var info = FriendMananger.GetFriendInfo([PlainId, AccentId])
+            .ToDictionary(friend => friend.CharacterId, friend => friend.Name);
+        Assert.Equal("Eva", info[PlainId]);
+        Assert.Equal("Éva", info[AccentId]);
+
+        book.RemoveFriend("Éva");
+        scope.SaveBook(book);
+
+        Assert.Single(book.FriendsIdList);
+        Assert.True(book.FriendsIdList.ContainsKey(PlainId));
+        var restarted = scope.LoadBook();
+        Assert.Single(restarted.FriendsIdList);
+        Assert.True(restarted.FriendsIdList.ContainsKey(PlainId));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RemoveFriend_DeletedAndRecreatedNames_RemovesOneSavedIdentityPerRequest(bool releaseName)
+    {
+        MarkAccentDeleted(releaseName, reusedName: true);
         using var scope = new FriendLookupScope();
         var book = scope.LoadBook(AccentId, PlainId);
 
@@ -71,14 +100,54 @@ public sealed partial class CharacterNameLookupTests
         Assert.Empty(scope.LoadBook().FriendsIdList);
     }
 
-    private void MarkAccentDeleted(bool reusedName)
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void RemoveBlockedUser_DeletedCharacterOrReusedName_RemovesTheSavedIdentity(bool releaseName, bool reusedName)
     {
+        MarkAccentDeleted(releaseName, reusedName);
+        using var scope = new BlockedLookupScope();
+        var book = scope.LoadBook(PlainId, AccentId);
+
+        var loaded = CharacterBlocked.GetBlockedInfo([AccentId]);
+        Assert.Equal("Éva", Assert.Single(loaded).Name);
+
+        book.RemoveBlockedUser("ÉVA");
+        scope.SaveBook(book);
+
+        if (reusedName)
+        {
+            // PlainId was renamed to "Éva" and has a lower ID than AccentId, so remove both cleanly.
+            Assert.Single(book.BlockedList);
+            book.RemoveBlockedUser("Éva");
+            scope.SaveBook(book);
+            Assert.Empty(book.BlockedList);
+            Assert.Empty(scope.LoadBook().BlockedList);
+        }
+        else
+        {
+            Assert.Single(book.BlockedList);
+            Assert.True(book.BlockedList.ContainsKey(PlainId));
+            var restarted = scope.LoadBook();
+            Assert.Single(restarted.BlockedList);
+            Assert.True(restarted.BlockedList.ContainsKey(PlainId));
+        }
+    }
+
+    private void MarkAccentDeleted(bool releaseName, bool reusedName)
+    {
+        var deletedName = releaseName ? "!Éva" : "Éva";
         using var connection = MySQL.CreateConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE characters SET deleted = 1 WHERE id = @accent";
+        command.CommandText = "UPDATE characters SET deleted = 1, name = @deletedName WHERE id = @accent";
+        command.Parameters.AddWithValue("@deletedName", deletedName);
         command.Parameters.AddWithValue("@accent", AccentId);
         command.ExecuteNonQuery();
-        _names.RemoveCharacterId(AccentId);
+        if (releaseName)
+            _names.MarkCharacterDeleted(AccentId, deletedName, true);
+        else
+            _names.RemoveCharacterId(AccentId);
         if (!reusedName)
             return;
         command.CommandText = "UPDATE characters SET name = @name WHERE id = @plain";
@@ -150,6 +219,57 @@ public sealed partial class CharacterNameLookupTests
             command.Parameters.AddWithValue("@owner", FriendOwnerId);
             command.Parameters.AddWithValue("@first", FirstFriendRowId);
             command.Parameters.AddWithValue("@second", SecondFriendRowId);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private sealed class BlockedLookupScope : IDisposable
+    {
+        private readonly Character _owner = new(null) { Id = FriendOwnerId };
+
+        public BlockedLookupScope()
+        {
+            DeleteRows();
+        }
+
+        public CharacterBlocked LoadBook(params uint[] blockedIds)
+        {
+            using var connection = MySQL.CreateConnection();
+            foreach (var blockedId in blockedIds)
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = "INSERT INTO blocked (owner, blocked_id) VALUES (@owner, @blocked)";
+                command.Parameters.AddWithValue("@owner", FriendOwnerId);
+                command.Parameters.AddWithValue("@blocked", blockedId);
+                command.ExecuteNonQuery();
+            }
+
+            var book = new CharacterBlocked(_owner);
+            book.Load(connection);
+            return book;
+        }
+
+        public void SaveBook(CharacterBlocked book)
+        {
+            using var connection = MySQL.CreateConnection();
+            using var transaction = connection.BeginTransaction();
+            book.Save(connection, transaction);
+            transaction.Commit();
+        }
+
+        public void Dispose()
+        {
+            DeleteRows();
+        }
+
+        private static void DeleteRows()
+        {
+            using var connection = MySQL.CreateConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM blocked WHERE owner = @owner AND blocked_id IN (@plain, @accent)";
+            command.Parameters.AddWithValue("@owner", FriendOwnerId);
+            command.Parameters.AddWithValue("@plain", PlainId);
+            command.Parameters.AddWithValue("@accent", AccentId);
             command.ExecuteNonQuery();
         }
     }

@@ -105,9 +105,10 @@ public class FriendMananger : Singleton<FriendMananger>, IFriendManager
                 {
                     while (reader.Read())
                     {
+                        var deleted = reader.GetInt32("deleted") != 0;
                         var template = new Friend
                         {
-                            Name = reader.GetString("name"),
+                            Name = NameManager.GetDisplayName(reader.GetString("name"), deleted),
                             CharacterId = reader.GetUInt32("id"),
                             Position = new Transform(null, null, 
                                 reader.GetUInt32("zone_id"), 

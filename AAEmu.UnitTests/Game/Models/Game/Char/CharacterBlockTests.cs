@@ -48,6 +48,38 @@ public sealed class CharacterBlockTests
     }
 
     [Test]
+    public async Task DeletedBlockedUser_WithReleasePrefixOrReusedName_CanBeRemovedWithoutTouchingAccentSibling()
+    {
+        var field = typeof(Singleton<NameManager>).GetField("s_instance", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var previous = field.GetValue(null);
+        var names = new NameManager();
+        names.Load([], [], []);
+        names.AddCharacter(1, "Owner", 1);
+        names.AddCharacter(2, "Eva", 2);
+        names.AddCharacter(3, "Éva", 3);
+        field.SetValue(null, names);
+        try
+        {
+            var (owner, session) = Character(1);
+            owner.Blocked.AddBlockedUser("Eva");
+            owner.Blocked.AddBlockedUser("Éva");
+            names.MarkCharacterDeleted(3, "!Éva", releaseName: true);
+            names.AddCharacter(4, "Éva", 4);
+
+            owner.Blocked.RemoveBlockedUser("Éva");
+
+            await Assert.That(owner.Blocked.Contains(3)).IsFalse();
+            await Assert.That(owner.Blocked.Contains(2)).IsTrue();
+            await Assert.That(owner.Blocked.Contains(4)).IsFalse();
+            session.SendPacket(Any<byte[]>()).WasCalled(Times.Exactly(3));
+        }
+        finally
+        {
+            field.SetValue(null, previous);
+        }
+    }
+
+    [Test]
     [Arguments(true)]
     [Arguments(false)]
     public void Whisper_UsesTheReceiversBlockList(bool receiverBlocks)
