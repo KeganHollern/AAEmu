@@ -102,7 +102,7 @@ public abstract class Behavior
             return SkillResult.TooFarRange;
         }
         var skillTemplate = SkillManager.Instance.GetSkillTemplate(pickedSkillId);
-        var skill = new Skill(skillTemplate);
+        var skill = new Skill(skillTemplate) { IsAiChosen = true };
 
         SetWeaponRange(skill, target); // set the maximum distance for the skill attack
 

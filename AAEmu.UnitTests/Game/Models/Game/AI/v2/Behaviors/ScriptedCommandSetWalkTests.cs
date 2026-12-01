@@ -4,6 +4,7 @@ using System.Reflection;
 using AAEmu.Commons.Utils;
 using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Managers.World;
+using AAEmu.Game.GameData;
 using AAEmu.Game.Models.CryEngine.Entities;
 using AAEmu.Game.Models.CryEngine.Loaders;
 using AAEmu.Game.Models.CryEngine.Readers;
@@ -19,6 +20,7 @@ using AAEmu.Game.Models.Game.Units.Movements;
 using AAEmu.Game.Models.Game.World;
 using AAEmu.UnitTests.Utils.Mocks;
 
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AAEmu.UnitTests.Game.Models.Game.AI.v2.Behaviors;
@@ -109,6 +111,53 @@ public sealed class ScriptedCommandSetWalkTests
         await Assert.That(walkMove.ActorFlags).IsEqualTo((byte)4);
         await Assert.That(walkMove.Stance).IsEqualTo(GameStanceType.Relaxed);
         await Assert.That(walkMove.Alertness).IsEqualTo(MoveTypeAlertness.Idle);
+    }
+
+    [Test]
+    public async Task TimeoutCommands_ParseFractionalTextAndMillisecondRowsIntoExactDurations()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var create = connection.CreateCommand())
+        {
+            create.CommandText = """
+                CREATE TABLE npcs (id INTEGER, ai_file_id INTEGER, npc_ai_param_id INTEGER);
+                CREATE TABLE npc_ai_params (id INTEGER, param TEXT);
+                CREATE TABLE ai_commands (id INTEGER, cmd_set_id INTEGER, cmd_id INTEGER, param1, param2 TEXT);
+                CREATE TABLE ai_command_sets (id INTEGER, name TEXT, description TEXT);
+                CREATE TABLE npc_chat_bubbles (id INTEGER);
+                CREATE TABLE ai_events (id INTEGER);
+                INSERT INTO ai_commands VALUES
+                    (2357, 164, 4, 12.5, '0'),
+                    (1824, 121, 4, '10 sec', '0'),
+                    (454, 52, 4, '2sec', '0'),
+                    (2361, 167, 4, 1500, '0');
+                """;
+            create.ExecuteNonQuery();
+        }
+
+        var aiData = new AiGameData();
+        aiData.Load(connection);
+
+        var cases = new (uint SetId, TimeSpan Expected)[]
+        {
+            (164u, TimeSpan.FromMilliseconds(12_500)),
+            (121u, TimeSpan.FromSeconds(10)),
+            (52u, TimeSpan.FromSeconds(2)),
+            (167u, TimeSpan.FromMilliseconds(1_500))
+        };
+
+        foreach (var (setId, expected) in cases)
+        {
+            var commands = aiData.GetAiCommands(setId);
+            await Assert.That(commands).HasSingleItem();
+            await Assert.That(commands[0].GetTimeoutDuration()).IsEqualTo(expected);
+
+            var npc = CreateWalker(out var ai);
+            ai.EnqueueAiCommands(commands);
+            ai.Tick(TimeSpan.FromMilliseconds(100));
+            await Assert.That(ai.AiCurrentCommandRunTime).IsEqualTo(expected);
+        }
     }
 
     private static List<AiCommands> CreateCommandSet()

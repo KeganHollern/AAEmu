@@ -17,6 +17,7 @@ using AAEmu.Game.Models.Game.Skills.Effects;
 using AAEmu.Game.Models.Game.TowerDefs;
 using AAEmu.Game.Models.Game.Units.Static;
 using AAEmu.Game.Models.Game.World;
+using AAEmu.UnitTests.Utils.Mocks;
 using AAEmu.Game.Models.Game.World.Transform;
 
 using Microsoft.Data.Sqlite;
@@ -59,6 +60,11 @@ public sealed class NpcGroupSpawnTests
         s_instance.SetValue(null, _data);
         Replace(new GameScheduleManager(null, TimeProvider.System));
         Replace(new NpcGameData());
+        var skills = new SkillManager(null, null);
+        typeof(SkillManager).GetField("_taggedBuffs", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(skills, new Dictionary<uint, List<uint>>());
+        Replace(skills);
+        Replace(new QuestManager(null, null));
         Replace(new WorldManager(null, null, null, null, null));
         var ids = new ObjectIdManager();
         ids.Initialize();
@@ -682,6 +688,53 @@ public sealed class NpcGroupSpawnTests
         await Assert.That(effect.Scheduled.Single().Npc).IsSameReferenceAs(npc);
         await Assert.That(effect.Scheduled.Single().Delay).IsEqualTo(TimeSpan.FromSeconds(12));
         await Assert.That(npc.Spawner.RespawnTime).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task SpawnEffect_ZeroLifetimeNpcSummoner_InheritsSummonerAggroTarget()
+    {
+        var victim = new CharacterMock { ObjId = 500, Hp = 100, ParentWorld = _world };
+        var summoner = new ProbeNpc { ObjId = 501, Hp = 100, ParentWorld = _world, CurrentAggroTarget = victim, Template = new NpcTemplate() };
+        var add = new ProbeNpc { ObjId = 502, Hp = 100, ParentWorld = _world, Spawner = Spawner(), Template = new NpcTemplate() };
+        add.Ai = new AAEmu.Game.Models.Game.AI.v2.AiCharacters.DefaultAiCharacter { Owner = add };
+        var effect = new ProbeSpawnEffect { LifeTime = 0, UseSummonerAggroTarget = true };
+
+        effect.ApplySpawnedOccurrence(add, summoner, summoner);
+
+        await Assert.That(add.AggroTable.ContainsKey(victim.ObjId)).IsTrue();
+        await Assert.That(add.AggroTable.ContainsKey(summoner.ObjId)).IsFalse();
+        await Assert.That(effect.Scheduled).IsEmpty();
+    }
+
+    [Test]
+    public async Task SpawnEffect_IdleNpcSummoner_LeavesAddIdle()
+    {
+        var summoner = new ProbeNpc { ObjId = 503, Hp = 100, ParentWorld = _world, Template = new NpcTemplate() };
+        var add = new ProbeNpc { ObjId = 504, Hp = 100, ParentWorld = _world, Spawner = Spawner(), Template = new NpcTemplate() };
+        add.Ai = new AAEmu.Game.Models.Game.AI.v2.AiCharacters.DefaultAiCharacter { Owner = add };
+        var effect = new ProbeSpawnEffect { LifeTime = 0, UseSummonerAggroTarget = true };
+
+        effect.ApplySpawnedOccurrence(add, summoner, summoner);
+
+        await Assert.That(add.AggroTable).IsEmpty();
+    }
+
+    [Test]
+    public async Task SpawnEffect_ZeroLifetimePlayerSummoner_KeepsPlayerOrNpcTargetRule()
+    {
+        var player = new CharacterMock { ObjId = 505, Hp = 100, ParentWorld = _world };
+        var npcTarget = new ProbeNpc { ObjId = 506, Hp = 100, ParentWorld = _world, Template = new NpcTemplate() };
+        var addTargetingPlayer = new ProbeNpc { ObjId = 507, Hp = 100, ParentWorld = _world, Spawner = Spawner(), Template = new NpcTemplate() };
+        addTargetingPlayer.Ai = new AAEmu.Game.Models.Game.AI.v2.AiCharacters.DefaultAiCharacter { Owner = addTargetingPlayer };
+        var addTargetingNpc = new ProbeNpc { ObjId = 508, Hp = 100, ParentWorld = _world, Spawner = Spawner(), Template = new NpcTemplate() };
+        addTargetingNpc.Ai = new AAEmu.Game.Models.Game.AI.v2.AiCharacters.DefaultAiCharacter { Owner = addTargetingNpc };
+        var effect = new ProbeSpawnEffect { LifeTime = 0, UseSummonerAggroTarget = true };
+
+        effect.ApplySpawnedOccurrence(addTargetingPlayer, player, player);
+        effect.ApplySpawnedOccurrence(addTargetingNpc, player, npcTarget);
+
+        await Assert.That(addTargetingPlayer.AggroTable.ContainsKey(player.ObjId)).IsTrue();
+        await Assert.That(addTargetingNpc.AggroTable.ContainsKey(npcTarget.ObjId)).IsTrue();
     }
 
     [Test]

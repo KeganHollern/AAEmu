@@ -141,12 +141,9 @@ public class RunCommandSetBehavior : BaseCombatBehavior
                 break;
             case AiCommandCategory.Timeout:
                 Ai.AiTimeOut = aiCommand.Param1;
-                // ai_commands.param1 is SECONDS, not milliseconds: XL's own rows spell it out
-                // ("2 sec", "2sec", "3 sec", "5 sec", "10 sec" all appear as param1 values), and the
-                // range is 1-60. Applying it as milliseconds made every scripted pause a no-op.
-                // This wait is ON TOP of whatever the previous command parked (a spoken line's
-                // reading time): the authored Timeout is the dramatic pause, not the read time.
-                Ai.AiCurrentCommandRunTime = TimeSpan.FromSeconds(Ai.AiTimeOut);
+                // Values below 100 are seconds (preserving fractional pauses like 12.5 and text
+                // forms like "10 sec"); values >= 100 are milliseconds (row 2361's 1500 -> 1.5 s).
+                Ai.AiCurrentCommandRunTime = aiCommand.GetTimeoutDuration();
                 break;
             default:
                 throw new NotSupportedException(nameof(aiCommand.CmdId));

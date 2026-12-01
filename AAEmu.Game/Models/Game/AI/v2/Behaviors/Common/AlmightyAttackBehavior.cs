@@ -84,7 +84,7 @@ public class AlmightyAttackBehavior : BaseCombatBehavior
             if (skillTemplate == null)
                 return;
 
-            UseSkill(new Skill(skillTemplate), Ai.Owner.CurrentTarget, selectedSkill.Delay);
+            UseSkill(new Skill(skillTemplate) { IsAiChosen = true }, Ai.Owner.CurrentTarget, selectedSkill.Delay);
 
             _strafeDuringDelay = selectedSkill.Strafe;
         }

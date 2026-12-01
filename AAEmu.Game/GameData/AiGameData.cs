@@ -112,7 +112,16 @@ public class AiGameData : Singleton<AiGameData>, IGameDataLoader
                     tempListId.Add(template.Id);
                     template.CmdSetId = reader.GetUInt32("cmd_set_id");
                     template.CmdId = (AiCommandCategory)reader.GetUInt32("cmd_id");
-                    template.Param1 = reader.GetUInt32("param1");
+                    if (template.CmdId == AiCommandCategory.Timeout)
+                    {
+                        template.Param1Exact = AiCommands.ParseTimeoutValue(sqliteReader["param1"]);
+                        template.Param1 = template.Param1Exact > 0 ? (uint)Math.Truncate(template.Param1Exact) : 0;
+                    }
+                    else
+                    {
+                        template.Param1 = reader.GetUInt32("param1");
+                        template.Param1Exact = template.Param1;
+                    }
                     template.Param2 = reader.GetString("param2");
 
                     if (!_aiCommands.TryGetValue(template.CmdSetId, out var value))
