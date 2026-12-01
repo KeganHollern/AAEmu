@@ -82,7 +82,9 @@ public class Damage : ICommand
         {
             if (target is Npc npc)
             {
-                var dealt = npc.ApplySkillDamage(character, damage, null);
+                var oldHp = npc.Hp;
+                npc.ReduceCurrentHp(character, damage);
+                var dealt = Math.Max(0, oldHp - npc.Hp);
                 if (dealt > 0 && !npc.IsDead && npc.Hp > 0)
                     npc.OnDamageReceived(character, damage, dealt);
             }
